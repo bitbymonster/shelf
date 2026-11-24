@@ -155,12 +155,10 @@ static void scan_step(void)
  * shelf.idx sits in the folder Shelf was started from. A reset can land at any time and FAT has no
  * journal, so it is only ever a cache: bad or missing means rescan. Only written when it changed. */
 #define IDX_NAME "shelf.idx"
-struct idx_file {
+struct idx_head {
     char magic[4]; /* "SHLF" */
     uint16_t size; /* sizeof(struct lib), so a rebuilt Shelf with a new layout ignores an old file */
-    struct lib lib;
 };
-static struct idx_file idxf;
 static char home[64]; /* the folder Shelf started in; a failed launch may leave us elsewhere */
 
 static void go_home(void)
@@ -170,29 +168,33 @@ static void go_home(void)
 
 static uint8_t idx_load(void)
 {
+    struct idx_head hd;
     uint8_t h = esx_f_open(IDX_NAME, ESX_MODE_R | ESX_MODE_OPEN_EXIST);
-    uint16_t n;
+    uint16_t n = 0;
     if (h == 0xff)
         return 0;
-    n = esx_f_read(h, &idxf, sizeof idxf);
+    if (esx_f_read(h, &hd, sizeof hd) == sizeof hd && !memcmp(hd.magic, "SHLF", 4) && hd.size == sizeof(struct lib))
+        n = esx_f_read(h, &cur, sizeof cur);
     esx_f_close(h);
-    if (n != sizeof idxf || memcmp(idxf.magic, "SHLF", 4) || idxf.size != sizeof(struct lib))
+    if (n != sizeof cur) {
+        memset(&cur, 0, sizeof cur);
         return 0;
-    memcpy(&cur, &idxf.lib, sizeof cur);
+    }
     return 1;
 }
 
 static void idx_save(void)
 {
+    struct idx_head hd;
     uint8_t h;
     go_home();
     h = esx_f_open(IDX_NAME, ESX_MODE_W | ESX_MODE_OPEN_CREAT_TRUNC);
     if (h == 0xff)
         return;
-    memcpy(idxf.magic, "SHLF", 4);
-    idxf.size = sizeof(struct lib);
-    memcpy(&idxf.lib, &cur, sizeof cur);
-    esx_f_write(h, &idxf, sizeof idxf);
+    memcpy(hd.magic, "SHLF", 4);
+    hd.size = sizeof(struct lib);
+    esx_f_write(h, &hd, sizeof hd);
+    esx_f_write(h, &cur, sizeof cur);
     esx_f_close(h);
 }
 
@@ -408,6 +410,58 @@ static uint8_t selected_entry(void)
     return view_count ? view[selected] : 0xff;
 }
 
+/* ---- thumbnails ----
+ * shelf.art (see tools/mkart.py) holds a 72x36 picture per game, stored column by column exactly
+ * as Layer 2 wants it, so showing one is a read and 72 small copies. Its table of titles is read
+ * once; a picture is read from the card only when its tile is about to be seen. The buffers sit in
+ * the ULA bitmap area ($4000-$57FF) - the ULA is off, and the program's own RAM is nearly full. */
+#define ART_W 72
+#define ART_H 36
+#define ART_BYTES (ART_W * ART_H)
+#define ART_MAX 96
+#define ART_TITLE 32
+#define ART_THUMB ((uint8_t *)0x4000)             /* 2592 bytes */
+#define ART_KEYS ((char *)0x4a20)                 /* ART_MAX * 32 = 3072 bytes, ends at $5620 */
+#define ART_KEY(j) (ART_KEYS + (j) * ART_TITLE)
+static uint8_t art_fh = 0xff;
+static uint8_t art_count;
+static uint32_t art_data_off;
+static uint8_t art_rec[MAX_ENTRIES];  /* atlas record for each entry of cur, 0xff = none */
+static uint8_t art_done[MAX_ENTRIES]; /* its thumbnail is on screen in the ring */
+
+static void art_open(void)
+{
+    uint8_t hd[8];
+    go_home();
+    art_fh = esx_f_open("shelf.art", ESX_MODE_R | ESX_MODE_OPEN_EXIST);
+    if (art_fh == 0xff)
+        return;
+    if (esx_f_read(art_fh, hd, 8) != 8 || memcmp(hd, "SART", 4) || hd[6] != ART_W || hd[7] != ART_H || hd[4] > ART_MAX ||
+        esx_f_read(art_fh, ART_KEYS, hd[4] * ART_TITLE) != hd[4] * ART_TITLE) {
+        esx_f_close(art_fh);
+        art_fh = 0xff;
+        return;
+    }
+    art_count = hd[4];
+    art_data_off = 8 + (uint32_t)art_count * ART_TITLE;
+}
+
+/* Which atlas picture, if any, belongs to each scanned game: by title, ignoring case. */
+static void art_attach(void)
+{
+    uint8_t i, j;
+    memset(art_rec, 0xff, sizeof art_rec);
+    memset(art_done, 0, sizeof art_done);
+    if (art_fh == 0xff)
+        return;
+    for (i = 0; i < cur.count; i++)
+        for (j = 0; j < art_count; j++)
+            if (!strcasecmp(cur.entries[i].title, ART_KEY(j))) {
+                art_rec[i] = j;
+                break;
+            }
+}
+
 /* ---- screen ----
  * A grid of tiles, GRID_COLS across, scrolling smoothly under a fixed header and footer (see video.c).
  * The grid lives in a 256-line ring: grid row r is drawn at ring lines (r % 4) * 64, which is both
@@ -425,17 +479,30 @@ static uint8_t selected_entry(void)
 static uint16_t scroll_px, scroll_to;
 static uint8_t drawn[4]; /* which grid row each ring slot holds; 0xff = none */
 
-static void draw_tile(uint8_t i)
+static const uint8_t tints[8] = {0x90, 0x34, 0x2a, 0xb4, 0x6e, 0x92, 0x1b, 0x8d}; /* for tiles without a picture */
+
+/* A tile: panel, picture area, two lines of title. `fresh` paints the picture area (a tint; the real
+ * picture follows from art_pump) - without it only what depends on the selection is repainted, so
+ * moving the selection never touches, or re-reads, the pictures. */
+static void draw_tile(uint8_t i, uint8_t fresh)
 {
     const struct entry *e = &cur.entries[view[i]];
-    uint8_t row = i / GRID_COLS, slot = row & 3, sel = i == selected;
+    uint8_t row = i / GRID_COLS, slot = row & 3, sel = i == selected, pc = sel ? C_PANEL_SEL : C_PANEL;
     uint16_t x = (i % GRID_COLS) * CELL_W;
     uint8_t y = slot * CELL_H, h = 0, n, c, tcol, trow, brk;
     const char *p;
-    for (p = e->title; *p; p++)
-        h += (uint8_t)*p;
-    l2_rect(x + 2, y + 2, CELL_W - 4, CELL_H - 4, sel ? C_PANEL_SEL : C_PANEL);
-    l2_rect(x + 4, y + 4, CELL_W - 8, 34, C_ART0 + (h & 7));
+    if (fresh) {
+        for (p = e->title; *p; p++)
+            h += (uint8_t)*p;
+        l2_rect(x + 2, y + 2, CELL_W - 4, CELL_H - 4, pc);
+        l2_rect(x + 4, y + 4, ART_W, ART_H, tints[h & 7]);
+        art_done[view[i]] = 0;
+    } else {
+        l2_rect(x + 2, y + 2, CELL_W - 4, 2, pc);          /* the panel round the picture */
+        l2_rect(x + 2, y + 4, 2, ART_H, pc);
+        l2_rect(x + 4 + ART_W, y + 4, 2, ART_H, pc);
+        l2_rect(x + 2, y + 4 + ART_H, CELL_W - 4, CELL_H - 6 - ART_H, pc);
+    }
     tcol = x / 4 + 1; /* text columns are 4 pixels wide; one column of padding inside the panel */
     trow = slot * 8 + 5;
     tm_clear_rect(tcol, trow, TILE_CHARS, 2);
@@ -463,7 +530,7 @@ static void draw_row(uint8_t r)
     l2_rect(0, slot * CELL_H, SCR_W, CELL_H, C_BG);
     tm_clear_rect(0, slot * 8, TM_COLS, 8);
     for (i = r * GRID_COLS; i < r * GRID_COLS + GRID_COLS && i < view_count; i++)
-        draw_tile(i);
+        draw_tile(i, 1);
     drawn[slot] = r;
 }
 
@@ -476,10 +543,33 @@ static void ensure_rows(void)
             draw_row(r);
 }
 
+/* One thumbnail per call: the first visible tile that has a picture and does not show it yet. */
+static void art_pump(void)
+{
+    uint8_t r, last, i, e;
+    if (art_fh == 0xff)
+        return;
+    last = (scroll_px + VIEW_H - 1) / CELL_H;
+    for (r = scroll_px / CELL_H; r <= last; r++) {
+        if (drawn[r & 3] != r)
+            continue;
+        for (i = r * GRID_COLS; i < r * GRID_COLS + GRID_COLS && i < view_count; i++) {
+            e = view[i];
+            if (art_rec[e] != 0xff && !art_done[e]) {
+                esx_f_seek(art_fh, art_data_off + (uint32_t)art_rec[e] * ART_BYTES, ESX_SEEK_SET);
+                esx_f_read(art_fh, ART_THUMB, ART_BYTES);
+                l2_blit_cols((i % GRID_COLS) * CELL_W + 4, (r & 3) * CELL_H + 4, ART_W, ART_H, ART_THUMB);
+                art_done[e] = 1;
+                return;
+            }
+        }
+    }
+}
+
 static void redraw_tile(uint8_t i)
 {
     if (drawn[(i / GRID_COLS) & 3] == i / GRID_COLS)
-        draw_tile(i);
+        draw_tile(i, 0);
 }
 
 /* Header and footer text. The tilemap's rows 0-1 and 2-3 are never used by the grid (its text is in
@@ -594,6 +684,7 @@ static void finish_scan(void)
         }
     idx_save();
     attach_state();
+    art_attach();
     rebuild_view(keep);
 }
 
@@ -607,6 +698,8 @@ static void launch(void)
         return;
     }
     note_launch(e); /* last-launched and count are saved before handing over: NEX does not come back */
+    if (art_fh != 0xff)
+        esx_f_close(art_fh);
     video_done();
     keys_give_back();
     intrinsic_ei();
@@ -619,6 +712,7 @@ static void launch(void)
     intrinsic_di();
     video_init();
     keys_take_over();
+    art_open(); /* it was closed for the handover */
 }
 
 /* Re-filter or re-sort, keeping the same game selected where it survives. */
@@ -636,6 +730,8 @@ void main(void)
     idx_load();   /* the last known list, drawn at once... */
     state_load();
     attach_state();
+    art_open();
+    art_attach();
     rebuild_view(0xff);
     scan_begin(); /* ...while the real directory is read behind it */
     /* Shelf polls; with the ROM's interrupt running, a key press makes it scan the keyboard and
@@ -692,6 +788,7 @@ void main(void)
         }
         if (scroll_px != scroll_to)
             scroll_step();
+        art_pump();
         c = in_inkey(); /* typing: letters and digits build the filter, ENTER launches */
         if (c != last_c) {
             last_c = c;

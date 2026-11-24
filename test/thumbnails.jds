@@ -1,0 +1,42 @@
+on frame when FRAME == 760 do
+    press "ext:right"
+end
+on frame when FRAME == 764 do
+    release "ext:right"
+end
+on frame when FRAME == 800 do
+    screenshot "build/art3.png"
+end
+on frame when FRAME == 810 do
+    press "ext:down"
+end
+on frame when FRAME == 814 do
+    release "ext:down"
+end
+on frame when FRAME == 830 do
+    press "ext:down"
+end
+on frame when FRAME == 834 do
+    release "ext:down"
+end
+on frame when FRAME == 850 do
+    press "ext:down"
+end
+on frame when FRAME == 854 do
+    release "ext:down"
+end
+on frame when FRAME == 930 do
+    screenshot "build/art4.png"
+end
+on frame when FRAME == 940 do
+    press "N"
+end
+on frame when FRAME == 944 do
+    release "N"
+end
+on frame when FRAME == 990 do
+    screenshot "build/art5.png"
+end
+on frame when FRAME == 1000 do
+    exit 0
+end

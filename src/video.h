@@ -10,12 +10,12 @@
 #define TM_ROWS 28
 
 /* Layer order USL: the tilemap (text) is over the sprites (header/footer bars) over Layer 2 (panels) */
-/* Layer 2 palette indices */
-#define C_BG 0
-#define C_PANEL 1
-#define C_PANEL_SEL 2
-#define C_BAR 3
-#define C_ART0 4 /* C_ART0 .. C_ART0+7: tints for generated thumbnails */
+/* Layer 2 colours. The Layer 2 palette is the identity: index n is the colour RRRGGGBB = n, so a
+ * "colour" and its palette index are the same byte, and thumbnails (also RRRGGGBB) and the interface
+ * share the one 256-colour palette without reserving any entries. 0xE3 is the transparent colour. */
+#define C_BG 0x25
+#define C_PANEL 0x49
+#define C_PANEL_SEL 0x6f
 
 /* Tilemap text colours (palette groups) */
 #define T_WHITE 0
@@ -30,6 +30,8 @@ void video_done(void); /* put back what video_init changed; call before handing 
 void video_set_scroll(uint16_t s);
 void video_wait_frame(void);
 
+/* Copy w columns of h bytes (column after column, as thumbnails are stored) to Layer 2 at (x,y). */
+void l2_blit_cols(uint16_t x, uint8_t y, uint8_t w, uint8_t h, const uint8_t *src);
 void l2_rect(uint16_t x, uint8_t y, uint16_t w, uint8_t h, uint8_t colour);
 
 void tm_clear(void);

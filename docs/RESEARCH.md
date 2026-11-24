@@ -235,3 +235,31 @@ Sprite selection frame: later, sprites are free except for the six bar sprites.
   reverses; launching BORDER writes shelf.dat and a later run sorts it first under "recent".
 - Not done: grouping, favourites (GRAPH, EDIT), result ranking, edge-triggered key repeat (a held
   letter types once), and the 64-entry limit.
+
+## 12. Thumbnails in Layer 2 (round 7)
+
+**Decision: pictures go in Layer 2, not sprites** (no 128-sprite limit; sprites stay free for the
+selection frame and effects).
+
+- **Shared palette.** The Layer 2 palette is now the identity (entry n = colour RRRGGGBB = n), so a
+  thumbnail pixel and a UI colour are the same kind of byte and nothing is reserved. 0xE3 is Layer 2's
+  transparent colour, so `mkart.py` turns it into 0xE7.
+- **Size and aspect.** 72x36 (2:1). The tool crops the middle band of the loading screen, 256x128
+  from 256x192, so the scale is the same both ways (3.56x) with no squashing. 2592 bytes per game,
+  stored by column to match Layer 2's 320x256 memory layout: a picture is one read and 72 copies of 36 bytes.
+- **Atlas, built on the PC for now.** `tools/mkart.py` walks a folder, reads NEX loading screens
+  (Layer 2 with or without the NEX palette, ULA with attributes, LoRes), box-filters and Bayer-dithers
+  to RRRGGGBB. Key = file name without ".nex", 30 characters, so it does not need 8.3 short names
+  (which the PC cannot compute reliably). Format is in the tool's docstring.
+- **Loading.** Shelf reads the title table once (96 records max), links it to the scanned games by title,
+  and reads a picture only when its tile is in view: one per main-loop turn (`art_pump`) so scrolling
+  stays smooth. Selection changes repaint only the panel margins and the text, never the picture.
+  Refiltering redraws the rows, so the visible pictures are read again; a small RAM cache would fix that.
+- **Memory** was the surprise: the program had 2 KB of its 32 KB left. The 4 KB cache-file copy is gone
+  (the file is read and written straight into `cur`), and the picture buffer and the title table live
+  at $4000-$5620, the ULA bitmap, which is free while the ULA is off.
+- Tested in JNext with real NEX files (truncated copies): pictures appear, survive selection moves,
+  scrolling and filtering. Games with no loading screen (WingWarriors, ...) keep their tint.
+- Not done: building the atlas on the Next from the files themselves (reading 128 rows of a Layer 2
+  screen per game is the cost), other screen types (HiRes, HiColour, 320x256, V1.3 files), a RAM cache,
+  and EDIT for per-entry customisation (panel colour, display name) - left free on purpose.

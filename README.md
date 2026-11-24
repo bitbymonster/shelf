@@ -28,4 +28,11 @@ Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `
 | INV VIDEO | reverse the sort order |
 | ENTER | launch (records last-launched and launch count in `shelf.dat` first) |
 
-GRAPH and EDIT are still free (grouping, favourites).
+GRAPH is still free (grouping, favourites). EDIT is kept for customising an entry: panel colour, a full display name when the file name is abbreviated.
+
+## Thumbnails
+
+`tools/mkart.py GAMES_DIR` reads each .nex's loading screen (Layer 2, ULA or LoRes) and writes `shelf.art`
+next to `shelf.nex`: a 72x36 picture per game, cropped from the middle of the screen and dithered to the
+Next's 256 colours. Shelf shows it in the tile; games with no picture get a coloured tile. `make art`
+does it for the test games.

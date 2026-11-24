@@ -61,15 +61,6 @@ static void pal_set(uint8_t first, const uint8_t *rgb, uint8_t n)
         ZXN_WRITE_REG(NR_PAL_VALUE8, *rgb++);
 }
 
-/* RRRGGGBB */
-static const uint8_t l2_pal[] = {
-    0x25, /* C_BG */
-    0x49, /* C_PANEL */
-    0x6f, /* C_PANEL_SEL */
-    0x0d, /* C_BAR */
-    0x90, 0x34, 0x2a, 0xb4, 0x6e, 0x92, 0x1b, 0x8d, /* thumbnail tints */
-};
-
 static void build_tiles(void)
 {
     uint8_t *t = (uint8_t *)TM_DEFS_ADDR;
@@ -210,7 +201,11 @@ void video_init(void)
 
     /* palettes */
     ZXN_WRITE_REG(NR_PAL_CTRL, 0x10); /* Layer 2, first palette */
-    pal_set(0, l2_pal, sizeof l2_pal);
+    ZXN_WRITE_REG(NR_PAL_INDEX, 0); /* identity: entry n is the colour RRRGGGBB = n */
+    i = 0;
+    do
+        ZXN_WRITE_REG(NR_PAL_VALUE8, i);
+    while (++i);
     ZXN_WRITE_REG(NR_PAL_CTRL, 0x30); /* tilemap, first palette */
     memset(pal, 0, sizeof pal);
     for (i = 0; i < 4; i++)
@@ -296,6 +291,22 @@ static uint16_t tm_base = TM_MAP_ADDR;
 void tm_target(uint8_t header)
 {
     tm_base = header ? TM_HDR_ADDR : TM_MAP_ADDR;
+}
+
+void l2_blit_cols(uint16_t x, uint8_t y, uint8_t w, uint8_t h, const uint8_t *src)
+{
+    uint16_t x1 = x + w;
+    uint8_t page = 0xff, p;
+    for (; x < x1; x++) {
+        p = L2_PAGE0 + (x >> 5);
+        if (p != page) {
+            ZXN_WRITE_MMU0(p);
+            page = p;
+        }
+        memcpy((void *)(((x & 31) << 8) + y), src, h);
+        src += h;
+    }
+    ZXN_WRITE_MMU0(0xff);
 }
 
 void tm_clear(void)
