@@ -31,9 +31,15 @@ Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `
 
 The selected tile has a sliding, pulsing frame made of sprites. GRAPH is still free (grouping, favourites). EDIT is kept for customising an entry: panel colour, a full display name when the file name is abbreviated.
 
+## Library size
+
+Up to 1024 games in up to 64 folders (four levels deep). The library lives in banked memory pages, not in the
+program's 32 KB (docs/RESEARCH.md §16). `tools/mkbig.py test/big 1000` makes a fake 1000-game library to try it
+with (`test/big.jds`).
+
 ## Thumbnails
 
-Shelf keeps its pictures in `shelf.art` next to `shelf.nex`: 72x36 per game, 64 at most for now.
+Shelf keeps its pictures in `shelf.art` next to `shelf.nex`: 72x36 per game, up to 1024.
 
 - **From a `.bmp` beside the game.** Put `Game Name.bmp` next to `Game Name.nex` (same long name). Shelf imports
   it the first time it sees it, in the background, and again if the file changes. Any size up to 2048 pixels

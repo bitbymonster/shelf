@@ -1,0 +1,115 @@
+# 1000 games, no pictures: how long a re-sort, a reverse and a filter take (tools/mkbig.py test/big 1000 0)
+on frame when FRAME == 1000 do
+    screenshot "build/b0.png"
+end
+on frame when FRAME == 1100 do
+    press "ext:truevideo"
+end
+on frame when FRAME == 1120 do
+    release "ext:truevideo"
+end
+on frame when FRAME == 1105 do
+    screenshot "build/s00.png"
+end
+on frame when FRAME == 1120 do
+    screenshot "build/s01.png"
+end
+on frame when FRAME == 1135 do
+    screenshot "build/s02.png"
+end
+on frame when FRAME == 1150 do
+    screenshot "build/s03.png"
+end
+on frame when FRAME == 1165 do
+    screenshot "build/s04.png"
+end
+on frame when FRAME == 1180 do
+    screenshot "build/s05.png"
+end
+on frame when FRAME == 1195 do
+    screenshot "build/s06.png"
+end
+on frame when FRAME == 1210 do
+    screenshot "build/s07.png"
+end
+on frame when FRAME == 1225 do
+    screenshot "build/s08.png"
+end
+on frame when FRAME == 1240 do
+    screenshot "build/s09.png"
+end
+on frame when FRAME == 1255 do
+    screenshot "build/s10.png"
+end
+on frame when FRAME == 1270 do
+    screenshot "build/s11.png"
+end
+on frame when FRAME == 1285 do
+    screenshot "build/s12.png"
+end
+on frame when FRAME == 1400 do
+    press "ext:invvideo"
+end
+on frame when FRAME == 1420 do
+    release "ext:invvideo"
+end
+on frame when FRAME == 1405 do
+    screenshot "build/r00.png"
+end
+on frame when FRAME == 1420 do
+    screenshot "build/r01.png"
+end
+on frame when FRAME == 1435 do
+    screenshot "build/r02.png"
+end
+on frame when FRAME == 1450 do
+    screenshot "build/r03.png"
+end
+on frame when FRAME == 1465 do
+    screenshot "build/r04.png"
+end
+on frame when FRAME == 1480 do
+    screenshot "build/r05.png"
+end
+on frame when FRAME == 1495 do
+    screenshot "build/r06.png"
+end
+on frame when FRAME == 1600 do
+    press "M"
+end
+on frame when FRAME == 1620 do
+    release "M"
+end
+on frame when FRAME == 1605 do
+    screenshot "build/k00.png"
+end
+on frame when FRAME == 1615 do
+    screenshot "build/k01.png"
+end
+on frame when FRAME == 1625 do
+    screenshot "build/k02.png"
+end
+on frame when FRAME == 1635 do
+    screenshot "build/k03.png"
+end
+on frame when FRAME == 1645 do
+    screenshot "build/k04.png"
+end
+on frame when FRAME == 1655 do
+    screenshot "build/k05.png"
+end
+on frame when FRAME == 1665 do
+    screenshot "build/k06.png"
+end
+on frame when FRAME == 1675 do
+    screenshot "build/k07.png"
+end
+on frame when FRAME == 1685 do
+    screenshot "build/k08.png"
+end
+on frame when FRAME == 1695 do
+    screenshot "build/k09.png"
+end
+on frame when FRAME == 1710 do
+    exit 0
+end

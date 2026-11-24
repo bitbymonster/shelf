@@ -3,10 +3,12 @@ Z88DK ?= $(HOME)/Developer/specnext/z88dk-2.4
 export ZCCCFG := $(Z88DK)/lib/config
 export PATH := $(Z88DK)/bin:$(PATH)
 
-CFLAGS = +zxn -vn -clib=sdcc_iy -startup=1 -SO3 -subtype=nex
+CFLAGS = +zxn -vn -clib=sdcc_iy -startup=31 -SO3 -subtype=nex
+# The program lives in $8000-$DFFF; $E000-$FFFF is the paging window (src/far.h).
+SHELF_FLAGS = $(CFLAGS) -pragma-define:CRT_ORG_CODE=0x8000 -pragma-define:REGISTER_SP=0xdff0 -pragma-define:CLIB_MALLOC_HEAP_SIZE=0 -pragma-define:CLIB_STDIO_HEAP_SIZE=0
 
-build/shelf.nex: src/video.c src/video.h src/font8x8.h src/main.c | build
-	$(Z88DK)/bin/zcc $(CFLAGS) src/main.c src/video.c -o build/shelf -create-app
+build/shelf.nex: src/video.c src/video.h src/font8x8.h src/far.c src/far.h src/main.c | build
+	$(Z88DK)/bin/zcc $(SHELF_FLAGS) -m src/main.c src/video.c src/far.c -o build/shelf -create-app
 
 build:
 	mkdir -p build

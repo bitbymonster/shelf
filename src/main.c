@@ -1,13 +1,16 @@
-/* Shelf - handover prototype, round 2.
+/* Shelf - a launcher for the ZX Spectrum Next. See README.md and docs/RESEARCH.md.
  *
- * Scans the current directory and its subdirectories for .nex files, shows their long names
- * (as the Browser does), moves the selection with the cursor keys and, on ENTER, hands over with
- * M_EXECCMD (".run FILE"). See docs/RESEARCH.md.
+ * Scans the current directory and its subdirectories for .nex files, shows them as a grid of tiles with
+ * a picture each, filters by typed text, sorts, keeps favourites, and on ENTER hands over with
+ * M_EXECCMD (".run FILE").
  *
  * Keys: the Next's sixteen "extended" keys (cursors, TRUE VIDEO, INV VIDEO, GRAPH, EDIT...)
  * are read straight from NextReg 0xB0/0xB1, with NR 0x68 bit 4 set so that they no longer
  * also press the classic Spectrum key combinations (CAPS SHIFT+5 and so on). Letters are then
  * free for typing a filter. The NR 0x68 setting is put back before launching anything.
+ *
+ * Memory: the program sits in $8000-$DFFF and the library is in 8K pages paged through one window at
+ * $E000 (far.h). Nothing may keep a pointer into the window across another far_map().
  */
 #include <arch/zxn.h>
 #include <arch/zxn/esxdos.h>
@@ -16,13 +19,15 @@
 #include <stdio.h>
 #include <ctype.h>
 #include <string.h>
+#include "far.h"
 #include "video.h"
 
-#define MAX_ENTRIES 64
-#define MAX_DIRS 16
+#define MAX_ENTRIES 1024
+#define MAX_DIRS 64
 #define MAX_DEPTH 4
 #define SHORT_PATH_MAX 32 /* a directory's path made of 8.3 names, "A/B~1/C" */
 #define LFN_SHOW 30       /* columns of the long name the 32-column screen has room for */
+#define NONE16 0xffffu
 
 /* ---- extended keys (NextReg 0xB0/0xB1, active high) ---- */
 #define NR_EXT_KEYS_0 0xb0
@@ -58,26 +63,94 @@ static void keys_give_back(void)
     ZXN_WRITE_REG(NR_ULA_CONTROL, ZXN_READ_REG(NR_ULA_CONTROL) & ~NR68_CANCEL_EXTENDED);
 }
 
-/* ---- the library ---- */
-struct entry {
-    char title[LFN_SHOW + 1];       /* long name, for display (".nex" removed) */
-    char file[13];                  /* 8.3 name, what is launched */
-    uint8_t dir;                    /* index into dirs[] */
-    uint16_t stime, sdate;          /* time and date of a .bmp beside it with the same name; 0, 0 = none */
-};
+/* ---- bit sets, one bit per entry ---- */
+#define BIT_GET(a, i) ((a)[(i) >> 3] & (1 << ((i) & 7)))
+#define BIT_SET(a, i) ((a)[(i) >> 3] |= (1 << ((i) & 7)))
+#define BIT_CLR(a, i) ((a)[(i) >> 3] &= ~(1 << ((i) & 7)))
 
-/* Everything the scan finds. Two copies exist: `cur` is what is on screen (loaded from the cache
- * at start-up), `nxt` is the rescan being built a directory at a time. It is zeroed before a scan,
- * so the whole struct can be compared and written to the cache file as one block. */
-struct lib {
-    uint8_t count;
-    uint8_t dir_count;
-    uint8_t dir_depth[MAX_DIRS];
-    char dirs[MAX_DIRS][SHORT_PATH_MAX]; /* short path of each directory; [0] is "." */
-    struct entry entries[MAX_ENTRIES];
+/* 16-bit hash of a name, case-folded: a quick way to rule out most title comparisons. */
+static uint16_t hash16(const char *s)
+{
+    uint16_t h = 0x1505;
+    uint8_t c;
+    for (; (c = (uint8_t)*s) != 0; s++) {
+        if (c >= 'a' && c <= 'z')
+            c -= 32;
+        h = (h << 5) - h + c;
+    }
+    return h;
+}
+
+/* ---- the library ----
+ * Entries are 64-byte records in the entry pages (far.h), 128 to a page. Two tables exist: `cur`, what
+ * is on screen (loaded from the cache at start-up), and `nxt`, the rescan being built a directory at a
+ * time. When the rescan differs it simply becomes `cur`: only the page numbers swap. The fields
+ * from `fav` to `art` belong to the running program (history, atlas record) and are filled in by
+ * attach_all(); the others come from the scan and are what is saved in the cache and compared. */
+struct entry {
+    char title[LFN_SHOW + 1];       /*  0 long name, for display (".nex" removed) */
+    uint8_t dir;                    /* 31 index into the folder table */
+    uint8_t fav;                    /* 32 1 = favourite */
+    uint16_t last, count;           /* 33 launch history */
+    uint16_t art;                   /* 37 atlas record, NONE16 = none */
+    char file[13];                  /* 39 8.3 name, what is launched */
+    uint16_t stime, sdate;          /* 52 time and date of a .bmp beside it with the same name; 0, 0 = none */
+    uint32_t key;                   /* 56 hash of "folder/FILE" (the history is kept under it) */
+    uint16_t h16;                   /* 60 hash16 of the title */
+    uint8_t pad[2];                 /* 62 */
 };
-static struct lib cur, nxt;
+struct skey { /* the first part of an entry: what sorting looks at */
+    char title[LFN_SHOW + 1];
+    uint8_t dir, fav;
+    uint16_t last, count, art;
+};
+#define DYN_OFF 32 /* fav, last, count, art: 7 bytes of run-time state */
+#define DYN_LEN 7
+typedef char assert_entry_size[sizeof(struct entry) == 64 ? 1 : -1];
+typedef char assert_skey_size[sizeof(struct skey) == 39 ? 1 : -1];
+
+struct dirset { /* the folders found: short path of each, [0] is "." */
+    uint8_t count;
+    uint8_t depth[MAX_DIRS];
+    char path[MAX_DIRS][SHORT_PATH_MAX];
+};
+#define DIRSET_STRIDE 2560
+
+static uint8_t base_cur = PG_ENT_A, base_nxt = PG_ENT_B;
+static uint16_t dirs_cur = 0, dirs_nxt = DIRSET_STRIDE; /* offsets in the folder page */
+static uint16_t cur_count, nxt_count;
+static uint8_t dir_rank[MAX_DIRS]; /* alphabetical place of each of cur's folders, for sorting by folder */
 static uint8_t scan_pos, scanning;
+
+static struct entry *ent_ptr(uint8_t base, uint16_t i) /* in the window: use at once */
+{
+    far_map((uint8_t)(base + (i >> 7)));
+    return (struct entry *)(FAR_WIN + ((i & 127) << 6));
+}
+
+static void ent_get(uint8_t base, uint16_t i, struct entry *dst)
+{
+    memcpy(dst, ent_ptr(base, i), sizeof *dst);
+}
+
+static struct dirset *dset(uint16_t off)
+{
+    far_map(PG_DIRS);
+    return (struct dirset *)(FAR_WIN + off);
+}
+
+static void dirset_init(uint16_t off)
+{
+    struct dirset *ds = dset(off);
+    memset(ds, 0, sizeof *ds);
+    ds->count = 1;
+    strcpy(ds->path[0], ".");
+}
+
+static void dir_path(uint16_t off, uint8_t d, char *out)
+{
+    strcpy(out, dset(off)->path[d]);
+}
 
 /* One F_READDIR entry in "LFN and short" mode: attr, long name, short name, then time, date, size. */
 static uint8_t ebuf[1 + 261 + 13 + 8 + 4];
@@ -90,12 +163,29 @@ static uint8_t ends_with(const char *s, const char *ext) /* ext: "nex" */
            (s[n - 1] | 0x20) == ext[2];
 }
 
-static void add_dir(struct lib *l, const char *parent, const char *name, uint8_t depth)
+/* A game's key: a hash of "folder/FILE.NEX" (djb2, case-folded, never 0). `dir` is "" for the top folder. */
+static uint32_t entry_key(const char *dir, const char *file)
 {
+    uint32_t h = 5381;
+    const char *p;
+    if (dir[0]) {
+        for (p = dir; *p; p++)
+            h = (h << 5) + h + (uint8_t)toupper(*p);
+        h = (h << 5) + h + '/';
+    }
+    for (p = file; *p; p++)
+        h = (h << 5) + h + (uint8_t)toupper(*p);
+    return h ? h : 1;
+}
+
+/* ---- scanning ---- */
+static void add_dir(const char *parent, const char *name, uint8_t depth)
+{
+    struct dirset *ds = dset(dirs_nxt);
     char *p;
-    if (l->dir_count >= MAX_DIRS || depth > MAX_DEPTH)
+    if (ds->count >= MAX_DIRS || depth > MAX_DEPTH)
         return;
-    p = l->dirs[l->dir_count];
+    p = ds->path[ds->count];
     if (parent[0] == '.' && !parent[1])
         p[0] = 0;
     else {
@@ -107,99 +197,115 @@ static void add_dir(struct lib *l, const char *parent, const char *name, uint8_t
     if (strlen(p) + strlen(name) >= SHORT_PATH_MAX)
         return;
     strcat(p, name);
-    l->dir_depth[l->dir_count++] = depth;
+    ds->depth[ds->count++] = depth;
 }
 
-/* Pictures seen before the game they belong to (readdir order is arbitrary), for the folder being read. */
-#define MAX_PEND 8
-static struct pend {
-    char stem[LFN_SHOW + 1];
-    uint16_t time, date;
-} pend[MAX_PEND];
-static uint8_t pend_n;
-
-static void set_side(struct entry *e, uint16_t time, uint16_t date)
+static void add_entry(uint8_t d, const char *dpath, const char *lfn, const char *sfn)
 {
-    e->stime = time;
-    e->sdate = date;
+    static struct entry ne;
+    size_t n = strlen(lfn) - 4;
+    if (n > LFN_SHOW)
+        n = LFN_SHOW;
+    memset(&ne, 0, sizeof ne);
+    memcpy(ne.title, lfn, n);
+    strcpy(ne.file, sfn);
+    ne.dir = d;
+    ne.art = NONE16;
+    ne.key = entry_key(d ? dpath : "", sfn);
+    ne.h16 = hash16(ne.title);
+    memcpy(ent_ptr(base_nxt, nxt_count), &ne, sizeof ne);
+    nxt_count++;
 }
 
-static void scan_dir(struct lib *l, uint8_t d)
+/* The folder's .bmp files, matched to the games just found in it (entries first..nxt_count-1) by long
+ * name. The folder is read a second time for them, since readdir order is arbitrary and a picture may
+ * be listed before its game; a hash of the name keeps the search cheap. */
+static void pair_sidecars(const char *dpath, uint16_t first)
 {
-    uint8_t h = esx_f_opendir_ex(l->dirs[d], OPENDIR_LFN_AND_SHORT), first = l->count, k;
+    static char stem[LFN_SHOW + 1];
+    uint8_t h = esx_f_opendir_ex(dpath, OPENDIR_LFN_AND_SHORT);
     if (h == 0xff)
         return;
-    pend_n = 0;
     while (esx_f_readdir(h, ebuf) > 0) {
         const char *lfn = (const char *)ebuf + 1;
         const char *sfn = lfn + strlen(lfn) + 1;
         const uint8_t *tp = (const uint8_t *)sfn + strlen(sfn) + 1; /* time, date */
-        uint16_t time = tp[0] | (tp[1] << 8), date = tp[2] | (tp[3] << 8);
         size_t n;
-        if (lfn[0] == '.') /* . and .. (and hidden dotfiles) */
+        uint16_t hs, j;
+        struct entry *e;
+        if ((ebuf[0] & ESX_DIR_A_DIR) || !ends_with(lfn, "bmp"))
             continue;
-        if (ebuf[0] & ESX_DIR_A_DIR) {
-            add_dir(l, l->dirs[d], sfn, l->dir_depth[d] + 1);
-        } else if (l->count < MAX_ENTRIES && ends_with(lfn, "nex") && strcasecmp(sfn, "shelf.nex")) {
-            struct entry *e = &l->entries[l->count++];
-            n = strlen(lfn) - 4;
-            if (n > LFN_SHOW)
-                n = LFN_SHOW;
-            memcpy(e->title, lfn, n);
-            strcpy(e->file, sfn);
-            e->dir = d;
-            for (k = 0; k < pend_n; k++) /* its picture may have been listed first */
-                if (!strcasecmp(pend[k].stem, e->title)) {
-                    set_side(e, pend[k].time, pend[k].date);
-                    break;
-                }
-        } else if (ends_with(lfn, "bmp")) {
-            static char stem[LFN_SHOW + 1];
-            n = strlen(lfn) - 4;
-            if (n > LFN_SHOW)
-                n = LFN_SHOW;
-            memcpy(stem, lfn, n);
-            stem[n] = 0;
-            for (k = first; k < l->count; k++) /* or its game already has */
-                if (!l->entries[k].stime && !l->entries[k].sdate && !strcasecmp(l->entries[k].title, stem)) {
-                    set_side(&l->entries[k], time, date);
-                    break;
-                }
-            if (k == l->count && pend_n < MAX_PEND) {
-                strcpy(pend[pend_n].stem, stem);
-                pend[pend_n].time = time;
-                pend[pend_n].date = date;
-                pend_n++;
+        n = strlen(lfn) - 4;
+        if (n > LFN_SHOW)
+            n = LFN_SHOW;
+        memcpy(stem, lfn, n);
+        stem[n] = 0;
+        hs = hash16(stem);
+        for (j = first; j < nxt_count; j++) {
+            e = ent_ptr(base_nxt, j);
+            if (e->h16 == hs && !e->stime && !e->sdate && !strcasecmp(e->title, stem)) {
+                e->stime = tp[0] | (tp[1] << 8);
+                e->sdate = tp[2] | (tp[3] << 8);
+                break;
             }
         }
     }
     esx_f_closedir(h);
 }
 
+static void scan_dir(uint8_t d)
+{
+    static char dpath[SHORT_PATH_MAX];
+    struct dirset *ds = dset(dirs_nxt);
+    uint8_t h, depth = ds->depth[d], bmps = 0;
+    uint16_t first = nxt_count;
+    strcpy(dpath, ds->path[d]);
+    h = esx_f_opendir_ex(dpath, OPENDIR_LFN_AND_SHORT);
+    if (h == 0xff)
+        return;
+    while (esx_f_readdir(h, ebuf) > 0) {
+        const char *lfn = (const char *)ebuf + 1;
+        const char *sfn = lfn + strlen(lfn) + 1;
+        if (lfn[0] == '.') /* . and .. (and hidden dotfiles) */
+            continue;
+        if (ebuf[0] & ESX_DIR_A_DIR)
+            add_dir(dpath, sfn, depth + 1);
+        else if (nxt_count < MAX_ENTRIES && ends_with(lfn, "nex") && strcasecmp(sfn, "shelf.nex"))
+            add_entry(d, dpath, lfn, sfn);
+        else if (ends_with(lfn, "bmp"))
+            bmps = 1;
+    }
+    esx_f_closedir(h);
+    if (bmps && nxt_count > first)
+        pair_sidecars(dpath, first);
+}
+
 /* A rescan is done one directory per call, so the keys stay live while it runs. */
 static void scan_begin(void)
 {
-    memset(&nxt, 0, sizeof nxt);
-    strcpy(nxt.dirs[0], ".");
-    nxt.dir_count = 1;
+    dirset_init(dirs_nxt);
+    nxt_count = 0;
     scan_pos = 0;
     scanning = 1;
 }
 
 static void scan_step(void)
 {
-    scan_dir(&nxt, scan_pos); /* dir_count grows as subdirectories are found */
-    if (++scan_pos >= nxt.dir_count)
+    scan_dir(scan_pos); /* the folder count grows as subdirectories are found */
+    if (++scan_pos >= dset(dirs_nxt)->count)
         scanning = 0;
 }
 
 /* ---- the cache file ----
- * shelf.idx sits in the folder Shelf was started from. A reset can land at any time and FAT has no
- * journal, so it is only ever a cache: bad or missing means rescan. Only written when it changed. */
+ * shelf.idx sits in the folder Shelf was started from: a header, the folder table, then the entries.
+ * A reset can land at any time and FAT has no journal, so it is only ever a cache: bad or missing
+ * means rescan. Only written when it changed. */
 #define IDX_NAME "shelf.idx"
 struct idx_head {
-    char magic[4]; /* "SHLF" */
-    uint16_t size; /* sizeof(struct lib), so a rebuilt Shelf with a new layout ignores an old file */
+    char magic[4];  /* "SHX3" */
+    uint16_t esize; /* sizeof(struct entry) and sizeof(struct dirset): a rebuilt Shelf with new layouts ignores an old file */
+    uint16_t dsize;
+    uint16_t count;
 };
 static char home[48]; /* the folder Shelf started in; a failed launch may leave us elsewhere */
 
@@ -208,21 +314,43 @@ static void go_home(void)
     esx_f_chdir(home);
 }
 
-static uint8_t idx_load(void)
+/* Read or write the first `count` entries of cur, 64 at a time: a transfer must not run up to the very
+ * top of memory ($E000 + 8192 wraps to 0), and half a page is as quick as a whole one. */
+static uint8_t ent_io(uint8_t h, uint16_t count, uint8_t write)
 {
-    struct idx_head hd;
-    uint8_t h = esx_f_open(IDX_NAME, ESX_MODE_R | ESX_MODE_OPEN_EXIST);
-    uint16_t n = 0;
-    if (h == 0xff)
-        return 0;
-    if (esx_f_read(h, &hd, sizeof hd) == sizeof hd && !memcmp(hd.magic, "SHLF", 4) && hd.size == sizeof(struct lib))
-        n = esx_f_read(h, &cur, sizeof cur);
-    esx_f_close(h);
-    if (n != sizeof cur) {
-        memset(&cur, 0, sizeof cur);
-        return 0;
+    uint16_t i, n;
+    uint8_t *p;
+    for (i = 0; i < count; i += n) {
+        n = count - i > 64 ? 64 : count - i;
+        far_map((uint8_t)(base_cur + (i >> 7)));
+        p = FAR_WIN + ((i & 127) << 6);
+        if (write) {
+            if (esx_f_write(h, p, n * 64) != n * 64)
+                return 0;
+        } else if (esx_f_read(h, p, n * 64) != n * 64)
+            return 0;
     }
     return 1;
+}
+
+static void idx_load(void)
+{
+    struct idx_head hd;
+    uint8_t h = esx_f_open(IDX_NAME, ESX_MODE_R | ESX_MODE_OPEN_EXIST), ok = 0;
+    cur_count = 0;
+    dirset_init(dirs_cur);
+    if (h == 0xff)
+        return;
+    if (esx_f_read(h, &hd, sizeof hd) == sizeof hd && !memcmp(hd.magic, "SHX3", 4) && hd.esize == sizeof(struct entry) &&
+        hd.dsize == sizeof(struct dirset) && hd.count <= MAX_ENTRIES) {
+        far_map(PG_DIRS);
+        ok = esx_f_read(h, FAR_WIN + dirs_cur, sizeof(struct dirset)) == sizeof(struct dirset) && ent_io(h, hd.count, 0);
+    }
+    esx_f_close(h);
+    if (ok)
+        cur_count = hd.count;
+    else
+        dirset_init(dirs_cur);
 }
 
 static void idx_save(void)
@@ -233,10 +361,14 @@ static void idx_save(void)
     h = esx_f_open(IDX_NAME, ESX_MODE_W | ESX_MODE_OPEN_CREAT_TRUNC);
     if (h == 0xff)
         return;
-    memcpy(hd.magic, "SHLF", 4);
-    hd.size = sizeof(struct lib);
+    memcpy(hd.magic, "SHX3", 4);
+    hd.esize = sizeof(struct entry);
+    hd.dsize = sizeof(struct dirset);
+    hd.count = cur_count;
     esx_f_write(h, &hd, sizeof hd);
-    esx_f_write(h, &cur, sizeof cur);
+    far_map(PG_DIRS);
+    esx_f_write(h, FAR_WIN + dirs_cur, sizeof(struct dirset));
+    ent_io(h, cur_count, 1);
     esx_f_close(h);
 }
 
@@ -247,7 +379,7 @@ static uint8_t still_there(const struct entry *e)
     struct esx_stat st;
     path[0] = 0;
     if (e->dir) {
-        strcpy(path, cur.dirs[e->dir]);
+        dir_path(dirs_cur, e->dir, path);
         strcat(path, "/");
     }
     strcat(path, e->file);
@@ -256,66 +388,69 @@ static uint8_t still_there(const struct entry *e)
 
 /* ---- launch history ----
  * shelf.dat: per-game last-launched and launch count (NEX programs don't return, so there is no
- * play time), plus the sort order. Separate from shelf.idx so a rescan never touches it; written
- * just before a launch, which is when it changes. Keyed by a 32-bit hash of "folder/FILE.NEX" in
- * 8.3 form, which keeps a record to 9 bytes (RAM is tight; the strings were 64 each). */
-#define MAX_STATE 64
+ * play time), favourites, plus the sort order. Separate from shelf.idx so a rescan never touches it;
+ * written just before a launch, which is when it changes. Keyed by the game's hash (entry_key), which
+ * keeps a record to 9 bytes. The records are in their own page; the header is here.
+ * Files: "SHL3" (below) and the older "SHL2" (the same header with a one-byte count, 64 records at most). */
+#define MAX_STATE 512
 struct rec {
     uint32_t key;
     uint16_t last; /* launch sequence number; 0 = never */
     uint16_t count;
     uint8_t fav; /* 1 = favourite: pinned to the top of the list */
 };
-struct state {
-    char magic[4]; /* "SHL2" */
+struct state_head {
+    char magic[4]; /* "SHL3" */
     uint16_t seq;
-    uint8_t n, sort, rev, pad;
-    struct rec recs[MAX_STATE];
+    uint16_t n;
+    uint8_t sort, rev;
 };
-static struct state st;
-static uint16_t e_last[MAX_ENTRIES], e_count[MAX_ENTRIES];
-static uint8_t e_fav[MAX_ENTRIES]; /* st, looked up for each entry of cur */
+static struct state_head st;
 
 enum { SORT_NAME, SORT_RECENT, SORT_PLAYED, SORT_FOLDER, SORT_N };
 static const char *const sort_names[SORT_N] = {"name", "recent", "most played", "folder"};
 static uint8_t sort_mode, sort_rev;
 
-/* The key of a game: a hash of "folder/FILE.NEX" (djb2, case-folded, never 0). */
-static uint32_t entry_key(const struct entry *e)
+static struct rec *recs(void)
 {
-    uint32_t h = 5381;
-    const char *p = e->dir ? cur.dirs[e->dir] : "";
-    if (e->dir) {
-        for (; *p; p++)
-            h = h * 33 + (uint8_t)toupper(*p);
-        h = h * 33 + '/';
-    }
-    for (p = e->file; *p; p++)
-        h = h * 33 + (uint8_t)toupper(*p);
-    return h ? h : 1;
+    far_map(PG_STATE);
+    return (struct rec *)FAR_WIN;
 }
 
-static struct rec *find_rec(uint32_t key)
+static struct rec *find_rec(uint32_t key) /* in the window: use at once */
 {
-    uint8_t i;
-    for (i = 0; i < st.n; i++)
-        if (st.recs[i].key == key)
-            return &st.recs[i];
+    struct rec *r = recs();
+    uint16_t i;
+    for (i = 0; i < st.n; i++, r++)
+        if (r->key == key)
+            return r;
     return 0;
 }
 
 static void state_load(void)
 {
-    uint8_t h = esx_f_open("shelf.dat", ESX_MODE_R | ESX_MODE_OPEN_EXIST);
-    uint16_t n = 0;
-    if (h != 0xff) {
-        n = esx_f_read(h, &st, sizeof st);
-        esx_f_close(h);
+    uint8_t h = esx_f_open("shelf.dat", ESX_MODE_R | ESX_MODE_OPEN_EXIST), hd[10], old;
+    uint16_t n = 0, ok = 0;
+    memset(&st, 0, sizeof st);
+    if (h == 0xff)
+        return;
+    if (esx_f_read(h, hd, 10) == 10 && (!memcmp(hd, "SHL3", 4) || !memcmp(hd, "SHL2", 4))) {
+        old = hd[3] == '2';
+        st.seq = hd[4] | (hd[5] << 8);
+        n = old ? hd[6] : (hd[6] | (hd[7] << 8));
+        st.sort = old ? hd[7] : hd[8];
+        st.rev = old ? hd[8] : hd[9];
+        if (n <= MAX_STATE) {
+            far_map(PG_STATE);
+            ok = esx_f_read(h, FAR_WIN, n * 9) == n * 9;
+        }
     }
-    if (n != sizeof st || memcmp(st.magic, "SHL2", 4) || st.n > MAX_STATE) {
+    esx_f_close(h);
+    if (!ok) {
         memset(&st, 0, sizeof st);
         return;
     }
+    st.n = n;
     if (st.sort < SORT_N) {
         sort_mode = st.sort;
         sort_rev = st.rev & 1;
@@ -325,7 +460,7 @@ static void state_load(void)
 static void state_save(void)
 {
     uint8_t h;
-    memcpy(st.magic, "SHL2", 4);
+    memcpy(st.magic, "SHL3", 4);
     st.sort = sort_mode;
     st.rev = sort_rev;
     go_home();
@@ -333,28 +468,29 @@ static void state_save(void)
     if (h == 0xff)
         return;
     esx_f_write(h, &st, sizeof st);
+    far_map(PG_STATE);
+    esx_f_write(h, FAR_WIN, st.n * 9);
     esx_f_close(h);
 }
 
 /* The record for a game, made if it has none. When the table is full the one launched longest ago
  * goes, but never a favourite. */
-static struct rec *rec_for(const struct entry *e)
+static struct rec *rec_for(uint32_t key)
 {
-    uint32_t key = entry_key(e);
-    struct rec *r;
-    uint8_t i;
-    r = find_rec(key);
+    struct rec *r = find_rec(key), *t;
+    uint16_t i;
     if (r)
         return r;
+    t = recs();
     if (st.n < MAX_STATE)
-        r = &st.recs[st.n++];
+        r = &t[st.n++];
     else {
         r = 0;
         for (i = 0; i < st.n; i++)
-            if (!st.recs[i].fav && (!r || st.recs[i].last < r->last))
-                r = &st.recs[i];
+            if (!t[i].fav && (!r || t[i].last < r->last))
+                r = &t[i];
         if (!r)
-            r = &st.recs[0]; /* all favourites: the table is full of them, so lose the first */
+            r = &t[0]; /* all favourites: the table is full of them, so lose the first */
     }
     memset(r, 0, sizeof *r);
     r->key = key;
@@ -362,33 +498,173 @@ static struct rec *rec_for(const struct entry *e)
 }
 
 /* Record a launch: last-launched is a running number, so no clock is needed. */
-static void note_launch(const struct entry *e)
+static void note_launch(uint32_t key)
 {
-    struct rec *r = rec_for(e);
+    struct rec *r = rec_for(key);
     r->last = ++st.seq;
     r->count++;
     state_save();
 }
 
-static void attach_state(void)
+/* ---- thumbnails ----
+ * shelf.art is the atlas: one 72x36 picture per game, which Shelf reads and, from .bmp files beside
+ * the games, also builds (tools/mkart.py can build one on a PC too). Layout:
+ *     0      "SAR3", u16 count, u8 72, u8 36
+ *     8      ART_MAX titles, 32 bytes each: the game's file name without ".nex", padded with NULs
+ *     32776  ART_MAX stamps, 4 bytes each: time and date of the .bmp the picture came from (0 = unknown)
+ *     36872  ART_MAX pictures of 72*36 bytes, row by row, one byte RRRGGGBB each
+ * The tables have fixed room so an import only appends a picture and then updates the table: the
+ * count is written last, so a reset part-way through just loses that one picture.
+ * Shelf keeps the titles and stamps in pages (far.h) with a hash table over the titles; a picture is
+ * read when it is shown, through a buffer in the ULA bitmap area ($4000-$57FF): the ULA is off. */
+#define ART_W 72
+#define ART_H 36
+#define ART_BYTES (ART_W * ART_H)
+#define ART_MAX 1024
+#define ART_TITLE 32
+#define ART_KEYS_OFF 8UL
+#define ART_STAMPS_OFF (ART_KEYS_OFF + (uint32_t)ART_MAX * ART_TITLE)
+#define ART_DATA_OFF (ART_STAMPS_OFF + (uint32_t)ART_MAX * 4)
+#define ART_THUMB ((uint8_t *)0x4000)        /* 2592 bytes */
+#define IMP_PAL ((uint8_t *)0x5320)          /* importer: 768 bytes, ends at $5620 */
+#define IMP_ACC ((uint16_t *)0x5620)         /* importer: 72 * 3 * 2 = 432 bytes, ends at $57D0 */
+/* In the stamp page: stamps (2 words each) from 0, then the 16-bit hash of each title from ART_H16. */
+#define ART_H16 4096
+#define ART_HASH 2048 /* slots in the hash table page; a slot holds record+1, 0 = empty */
+static uint8_t art_fh = 0xff;
+static uint16_t art_count;
+static uint8_t art_done[MAX_ENTRIES / 8]; /* its thumbnail is on screen in the ring */
+static uint8_t imp_bad[MAX_ENTRIES / 8];  /* a .bmp that could not be imported; not tried again this run */
+static uint8_t imp_idle;                  /* nothing to import: no need to look again until something changes */
+
+static char *art_title(uint16_t j) /* in the window */
 {
-    struct rec *r;
-    uint8_t i;
-    for (i = 0; i < cur.count; i++) {
-        r = find_rec(entry_key(&cur.entries[i]));
-        e_last[i] = r ? r->last : 0;
-        e_count[i] = r ? r->count : 0;
-        e_fav[i] = r ? r->fav : 0;
+    far_map((uint8_t)(PG_ART_T + (j >> 8)));
+    return (char *)(FAR_WIN + ((j & 255) << 5));
+}
+
+static uint16_t *art_stamp(uint16_t j) /* in the window */
+{
+    far_map(PG_ART_S);
+    return (uint16_t *)(FAR_WIN + (j << 2));
+}
+
+static void art_hash_add(uint16_t j, uint16_t h)
+{
+    uint16_t *tab, i = h & (ART_HASH - 1);
+    far_map(PG_ART_S);
+    ((uint16_t *)(FAR_WIN + ART_H16))[j] = h;
+    far_map(PG_ART_H);
+    tab = (uint16_t *)FAR_WIN;
+    while (tab[i])
+        i = (i + 1) & (ART_HASH - 1);
+    tab[i] = j + 1;
+}
+
+static uint16_t art_find(const char *title, uint16_t h)
+{
+    uint16_t i = h & (ART_HASH - 1), v;
+    for (;;) {
+        far_map(PG_ART_H);
+        v = ((uint16_t *)FAR_WIN)[i];
+        if (!v)
+            return NONE16;
+        far_map(PG_ART_S);
+        if (((uint16_t *)(FAR_WIN + ART_H16))[v - 1] == h && !strcasecmp(title, art_title(v - 1)))
+            return v - 1;
+        i = (i + 1) & (ART_HASH - 1);
     }
 }
 
+static void art_reset_tables(void)
+{
+    far_map(PG_ART_H);
+    memset(FAR_WIN, 0, ART_HASH * 2);
+    far_map(PG_ART_S);
+    memset(FAR_WIN, 0, 8192);
+    art_count = 0;
+}
+
+static void art_open(void)
+{
+    uint8_t hd[8], p;
+    uint16_t j, left, chunk;
+    go_home();
+    art_reset_tables();
+    imp_idle = 0;
+    art_fh = esx_f_open("shelf.art", ESX_MODE_RW | ESX_MODE_OPEN_EXIST);
+    if (art_fh == 0xff)
+        return;
+    j = 0;
+    if (esx_f_read(art_fh, hd, 8) != 8 || memcmp(hd, "SAR3", 4) || hd[6] != ART_W || hd[7] != ART_H ||
+        (j = hd[4] | (hd[5] << 8)) > ART_MAX)
+        goto bad;
+    for (p = 0, left = j; left; p++, left -= chunk) {
+        chunk = left > 128 ? 128 : left; /* half a page at a time: see ent_io */
+        far_map(PG_ART_T + (p >> 1));
+        if (esx_f_read(art_fh, FAR_WIN + ((p & 1) << 12), chunk * ART_TITLE) != chunk * ART_TITLE)
+            goto bad;
+    }
+    esx_f_seek(art_fh, ART_STAMPS_OFF, ESX_SEEK_SET);
+    far_map(PG_ART_S);
+    if (esx_f_read(art_fh, FAR_WIN, j * 4) != j * 4)
+        goto bad;
+    for (art_count = 0; art_count < j; art_count++)
+        art_hash_add(art_count, hash16(art_title(art_count)));
+    return;
+bad:
+    esx_f_close(art_fh);
+    art_fh = 0xff;
+    art_reset_tables();
+}
+
+/* Make an empty atlas, the first time there is something to put in it. */
+static void art_create(void)
+{
+    uint32_t left = ART_DATA_OFF - 8;
+    uint16_t n;
+    go_home();
+    art_fh = esx_f_open("shelf.art", ESX_MODE_RW | ESX_MODE_OPEN_CREAT_TRUNC);
+    if (art_fh == 0xff)
+        return;
+    memcpy(ART_THUMB, "SAR3\0\0\x48\x24", 8); /* 72 = 0x48, 36 = 0x24 */
+    esx_f_write(art_fh, ART_THUMB, 8);
+    memset(ART_THUMB, 0, ART_BYTES);
+    while (left) { /* the tables, zeroed, so the pictures that follow are appended not seeked to */
+        n = left > ART_BYTES ? ART_BYTES : (uint16_t)left;
+        esx_f_write(art_fh, ART_THUMB, n);
+        left -= n;
+    }
+    art_reset_tables();
+}
+
 /* ---- the view: which entries show, in which order ----
- * view[] holds indices into cur.entries[]. Typing builds `filter`; every space-separated word of it
- * must appear in the title as a subsequence (so "mnr" finds "Manic Miner"), in any case. */
+ * `order` lists every entry in the current sort order (sorting is the slow part, and only needed when
+ * the sort, the favourites or the library change); `view` is `order` filtered by what has been typed
+ * (cheap, so it can be redone at every key). Both are in the index page. Typing builds `filter`; every
+ * space-separated word of it must appear in the title as a subsequence (so "mnr" finds "Manic Miner"),
+ * in any case. */
 #define FILTER_MAX 24
-static uint8_t view[MAX_ENTRIES], view_count;
+#define IDX_ORDER 0
+#define IDX_VIEW 2048
+#define IDX_TMP 4096
+static uint16_t view_count;
 static char filter[FILTER_MAX + 1];
 static uint8_t flen;
+
+static uint16_t *idx_arr(uint16_t off) /* in the window */
+{
+    far_map(PG_IDX);
+    return (uint16_t *)(FAR_WIN + off);
+}
+#define ORD(i) idx_arr(IDX_ORDER)[i]
+#define VIEW(i) idx_arr(IDX_VIEW)[i]
+#define TMP(i) idx_arr(IDX_TMP)[i]
+
+static uint16_t view_at(uint16_t i)
+{
+    return VIEW(i);
+}
 
 static uint8_t matches(const char *title)
 {
@@ -411,29 +687,31 @@ static uint8_t matches(const char *title)
     return 1;
 }
 
-static int8_t cmp_entries(uint8_t a, uint8_t b)
+/* Favourites first, then the sort mode, ties (and the whole of "name") by title. */
+static int8_t cmp_idx(uint16_t a, uint16_t b)
 {
-    const struct entry *x = &cur.entries[a], *y = &cur.entries[b];
+    static struct skey ka, kb;
     int8_t r = 0;
     int c;
-    if (e_fav[a] != e_fav[b]) /* favourites are pinned to the top, whatever the order */
-        return e_fav[a] ? -1 : 1;
+    memcpy(&ka, ent_ptr(base_cur, a), sizeof ka);
+    memcpy(&kb, ent_ptr(base_cur, b), sizeof kb);
+    if (ka.fav != kb.fav) /* favourites are pinned to the top, whatever the order */
+        return ka.fav ? -1 : 1;
     switch (sort_mode) {
     case SORT_RECENT: /* newest first */
-        r = e_last[a] == e_last[b] ? 0 : e_last[a] > e_last[b] ? -1 : 1;
+        r = ka.last == kb.last ? 0 : ka.last > kb.last ? -1 : 1;
         break;
     case SORT_PLAYED: /* most first */
-        r = e_count[a] == e_count[b] ? 0 : e_count[a] > e_count[b] ? -1 : 1;
+        r = ka.count == kb.count ? 0 : ka.count > kb.count ? -1 : 1;
         break;
     case SORT_FOLDER:
-        c = strcasecmp(cur.dirs[x->dir], cur.dirs[y->dir]);
-        r = c < 0 ? -1 : c > 0;
+        r = dir_rank[ka.dir] == dir_rank[kb.dir] ? 0 : dir_rank[ka.dir] < dir_rank[kb.dir] ? -1 : 1;
         break;
     }
     if (sort_rev)
         r = -r;
-    if (!r) { /* ties, and the whole of "name", by title, always A-Z */
-        c = strcasecmp(x->title, y->title);
+    if (!r) {
+        c = strcasecmp(ka.title, kb.title);
         r = c < 0 ? -1 : c > 0;
         if (sort_mode == SORT_NAME && sort_rev)
             r = -r;
@@ -441,120 +719,109 @@ static int8_t cmp_entries(uint8_t a, uint8_t b)
     return r;
 }
 
-/* Rebuild view[] from the filter and sort order; the entry `keep` stays selected if it is still shown. */
-static uint8_t selected; /* position in view[] */
-static void rebuild_view(uint8_t keep)
+/* Bottom-up merge sort of order[] (stable). Each pass merges runs of w into runs of 2w through the scratch. */
+static void sort_order(void)
 {
-    uint8_t i, j, v;
-    view_count = 0;
-    for (i = 0; i < cur.count; i++)
-        if (!flen || matches(cur.entries[i].title))
-            view[view_count++] = i;
-    for (i = 1; i < view_count; i++) { /* insertion sort: stable, and 64 items is nothing */
-        v = view[i];
-        for (j = i; j > 0 && cmp_entries(view[j - 1], v) > 0; j--)
-            view[j] = view[j - 1];
-        view[j] = v;
+    uint16_t n = cur_count, w, lo, mid, hi, a, b, k, x, y, i;
+    for (i = 0; i < n; i++)
+        ORD(i) = i;
+    for (w = 1; w < n; w <<= 1) {
+        for (lo = 0; lo < n; lo += w << 1) {
+            mid = lo + w < n ? lo + w : n;
+            hi = lo + (w << 1) < n ? lo + (w << 1) : n;
+            a = lo;
+            b = mid;
+            k = lo;
+            while (a < mid && b < hi) {
+                x = ORD(a);
+                y = ORD(b);
+                if (cmp_idx(y, x) < 0) {
+                    TMP(k++) = y;
+                    b++;
+                } else {
+                    TMP(k++) = x;
+                    a++;
+                }
+            }
+            while (a < mid)
+                TMP(k++) = ORD(a++);
+            while (b < hi)
+                TMP(k++) = ORD(b++);
+        }
+        far_map(PG_IDX);
+        memcpy(FAR_WIN + IDX_ORDER, FAR_WIN + IDX_TMP, n * 2);
     }
+}
+
+/* The alphabetical place of each folder (for the "folder" sort), and which entries have which of
+ * the history and the atlas: attach_all() fills in the run-time fields of every entry of cur. */
+static void attach_all(void)
+{
+    static char title[LFN_SHOW + 1];
+    struct dirset *ds = dset(dirs_cur);
+    struct rec *r;
+    uint32_t key;
+    uint16_t i, a, h16, last, count;
+    uint8_t fav, b, c;
+    struct entry *e;
+    for (b = 0; b < ds->count; b++) {
+        dir_rank[b] = 0;
+        for (c = 0; c < ds->count; c++) {
+            int d = strcasecmp(ds->path[c], ds->path[b]);
+            if (d < 0 || (!d && c < b))
+                dir_rank[b]++;
+        }
+    }
+    memset(art_done, 0, sizeof art_done);
+    memset(imp_bad, 0, sizeof imp_bad);
+    imp_idle = 0;
+    for (i = 0; i < cur_count; i++) {
+        e = ent_ptr(base_cur, i);
+        key = e->key;
+        h16 = e->h16;
+        strcpy(title, e->title);
+        r = find_rec(key);
+        last = r ? r->last : 0;
+        count = r ? r->count : 0;
+        fav = r ? r->fav : 0;
+        a = art_find(title, h16);
+        e = ent_ptr(base_cur, i);
+        e->last = last;
+        e->count = count;
+        e->fav = fav;
+        e->art = a;
+    }
+}
+
+/* Rebuild view[] from the filter (and, if asked, the sort order); the entry `keep` stays selected if it is still shown. */
+static uint16_t selected; /* position in view[] */
+static void rebuild_view(uint16_t keep, uint8_t resort)
+{
+    uint16_t i, e;
+    if (resort)
+        sort_order();
+    view_count = 0;
+    if (!flen) {
+        view_count = cur_count;
+        far_map(PG_IDX);
+        memcpy(FAR_WIN + IDX_VIEW, FAR_WIN + IDX_ORDER, cur_count * 2);
+    } else
+        for (i = 0; i < cur_count; i++) {
+            e = ORD(i);
+            if (matches(ent_ptr(base_cur, e)->title))
+                VIEW(view_count++) = e;
+        }
     selected = 0;
-    for (i = 0; keep != 0xff && i < view_count; i++)
-        if (view[i] == keep) {
+    for (i = 0; keep != NONE16 && i < view_count; i++)
+        if (view_at(i) == keep) {
             selected = i;
             break;
         }
 }
 
-static uint8_t selected_entry(void)
+static uint16_t selected_entry(void)
 {
-    return view_count ? view[selected] : 0xff;
-}
-
-/* ---- thumbnails ----
- * shelf.art is the atlas: one 72x36 picture per game, which Shelf reads and, from .bmp files beside
- * the games, also builds (tools/mkart.py can build one on a PC too). Layout:
- *     0      "SAR2", u16 count, u8 72, u8 36
- *     8      ART_MAX titles, 32 bytes each: the game's file name without ".nex", padded with NULs
- *     3080   ART_MAX stamps, 4 bytes each: time and date of the .bmp the picture came from (0 = unknown)
- *     3464   ART_MAX pictures of 72*36 bytes, row by row, one byte RRRGGGBB each
- * The tables have fixed room so an import only appends a picture and then updates the table: the
- * count is written last, so a reset part-way through just loses that one picture.
- * Showing a picture is one read; its buffer and the tables live in the ULA bitmap area
- * ($4000-$57FF) - the ULA is off, and the program's own RAM is nearly full. */
-#define ART_W 72
-#define ART_H 36
-#define ART_BYTES (ART_W * ART_H)
-#define ART_MAX 64
-#define ART_TITLE 32
-#define ART_KEYS_OFF 8UL
-#define ART_STAMPS_OFF (ART_KEYS_OFF + (uint32_t)ART_MAX * ART_TITLE)
-#define ART_DATA_OFF (ART_STAMPS_OFF + (uint32_t)ART_MAX * 4)
-#define ART_THUMB ((uint8_t *)0x4000)             /* 2592 bytes */
-#define ART_KEYS ((char *)0x4a20)                 /* ART_MAX * 32 = 2048 bytes, ends at $5220 */
-#define ART_KEY(j) (ART_KEYS + (j) * ART_TITLE)
-#define ART_STAMPS ((uint16_t *)0x5220)           /* ART_MAX * 4 = 256 bytes, ends at $5320 */
-#define IMP_PAL ((uint8_t *)0x5320)          /* importer: 768 bytes, ends at $5620 */
-#define IMP_ACC ((uint16_t *)0x5620)         /* importer: 72 * 3 * 2 = 432 bytes, ends at $57D0 */
-static uint8_t art_fh = 0xff;
-static uint8_t art_count;
-static uint8_t art_rec[MAX_ENTRIES];  /* atlas record for each entry of cur, 0xff = none */
-static uint8_t art_done[MAX_ENTRIES]; /* its thumbnail is on screen in the ring */
-
-static void art_open(void)
-{
-    uint8_t hd[8];
-    go_home();
-    art_count = 0;
-    memset(ART_KEYS, 0, ART_MAX * ART_TITLE);
-    memset(ART_STAMPS, 0, ART_MAX * 4);
-    art_fh = esx_f_open("shelf.art", ESX_MODE_RW | ESX_MODE_OPEN_EXIST);
-    if (art_fh == 0xff)
-        return;
-    if (esx_f_read(art_fh, hd, 8) != 8 || memcmp(hd, "SAR2", 4) || hd[6] != ART_W || hd[7] != ART_H || hd[4] > ART_MAX ||
-        esx_f_read(art_fh, ART_KEYS, hd[4] * ART_TITLE) != hd[4] * ART_TITLE ||
-        (esx_f_seek(art_fh, ART_STAMPS_OFF, ESX_SEEK_SET), esx_f_read(art_fh, ART_STAMPS, hd[4] * 4) != hd[4] * 4)) {
-        esx_f_close(art_fh);
-        art_fh = 0xff;
-        memset(ART_KEYS, 0, ART_MAX * ART_TITLE);
-        memset(ART_STAMPS, 0, ART_MAX * 4);
-        return;
-    }
-    art_count = hd[4];
-}
-
-/* Make an empty atlas, the first time there is something to put in it. */
-static void art_create(void)
-{
-    uint32_t left = ART_DATA_OFF - 8;
-    uint16_t n;
-    go_home();
-    art_fh = esx_f_open("shelf.art", ESX_MODE_RW | ESX_MODE_OPEN_CREAT_TRUNC);
-    if (art_fh == 0xff)
-        return;
-    memcpy(ART_THUMB, "SAR2\0\0\x48\x24", 8); /* 72 = 0x48, 36 = 0x24 */
-    esx_f_write(art_fh, ART_THUMB, 8);
-    memset(ART_THUMB, 0, ART_BYTES);
-    while (left) { /* the tables, zeroed, so the pictures that follow are appended not seeked to */
-        n = left > ART_BYTES ? ART_BYTES : (uint16_t)left;
-        esx_f_write(art_fh, ART_THUMB, n);
-        left -= n;
-    }
-    art_count = 0;
-}
-
-/* Which atlas picture, if any, belongs to each scanned game: by title, ignoring case. */
-static uint8_t imp_bad[MAX_ENTRIES]; /* a .bmp that could not be imported; not tried again this run */
-static void art_attach(void)
-{
-    uint8_t i, j;
-    memset(art_rec, 0xff, sizeof art_rec);
-    memset(art_done, 0, sizeof art_done);
-    memset(imp_bad, 0, sizeof imp_bad);
-    for (i = 0; i < cur.count; i++)
-        for (j = 0; j < art_count; j++)
-            if (!strcasecmp(cur.entries[i].title, ART_KEY(j))) {
-                art_rec[i] = j;
-                break;
-            }
+    return view_count ? view_at(selected) : NONE16;
 }
 
 /* ---- importing .bmp pictures ----
@@ -565,10 +832,13 @@ static void art_attach(void)
  * to the atlas, so no picture-sized buffer is needed. */
 #define IMP_ROWS_PER_STEP 4
 #define IMP_CHUNK 240 /* a multiple of 1, 3 and 4 bytes per pixel */
-static uint8_t imp_active, imp_e, imp_fh = 0xff;
-static uint8_t imp_bpp, imp_topdown, imp_band, imp_rec, imp_new;
+static uint8_t imp_active, imp_fh = 0xff;
+static uint16_t imp_e;
+static uint8_t imp_bpp, imp_topdown, imp_band, imp_new;
+static uint16_t imp_rec;
 static uint16_t imp_w, imp_h, imp_y0, imp_ch, imp_r, imp_re, imp_rows;
 static uint32_t imp_stride;
+static struct entry imp_ent; /* the game being imported: a copy, the scan cannot change it (finish_scan aborts first) */
 static uint8_t imp_buf[IMP_CHUNK];
 static uint8_t imp_cx[ART_W];     /* source columns that fall in each output column */
 static uint8_t imp_out[ART_W];
@@ -587,15 +857,15 @@ static void imp_abort(void)
 
 static void imp_fail(void)
 {
-    imp_bad[imp_e] = 1;
+    BIT_SET(imp_bad, imp_e);
     imp_abort();
 }
 
 /* The 8.3 name of the .bmp beside a game: the folder is read for it, since a long name's short form
  * cannot be worked out. Only done when a picture is about to be imported. */
-static uint8_t find_sidecar(const struct entry *en, char *out)
+static uint8_t find_sidecar(const char *dirpath, const char *title, char *out)
 {
-    uint8_t h = esx_f_opendir_ex(cur.dirs[en->dir], OPENDIR_LFN_AND_SHORT), found = 0;
+    uint8_t h = esx_f_opendir_ex(dirpath, OPENDIR_LFN_AND_SHORT), found = 0;
     static char stem[LFN_SHOW + 1];
     size_t n;
     if (h == 0xff)
@@ -608,7 +878,7 @@ static uint8_t find_sidecar(const struct entry *en, char *out)
                 n = LFN_SHOW;
             memcpy(stem, lfn, n);
             stem[n] = 0;
-            if (!strcasecmp(stem, en->title)) {
+            if (!strcasecmp(stem, title)) {
                 strcpy(out, lfn + strlen(lfn) + 1);
                 found = 1;
             }
@@ -618,29 +888,30 @@ static uint8_t find_sidecar(const struct entry *en, char *out)
     return found;
 }
 
-static uint8_t imp_start(uint8_t e)
+static uint8_t imp_start(uint16_t e)
 {
     static char path[SHORT_PATH_MAX + 1 + 13];
-    const struct entry *en = &cur.entries[e];
+    static char sfn[13];
     uint8_t *b = imp_buf;
     uint16_t dib, clr, i, n;
     uint32_t off;
     int32_t h32;
-    static char sfn[13];
     imp_e = e;
-    if (!find_sidecar(en, sfn)) {
-        imp_bad[e] = 1;
+    ent_get(base_cur, e, &imp_ent);
+    path[0] = 0;
+    dir_path(dirs_cur, imp_ent.dir, path);
+    if (!find_sidecar(path, imp_ent.title, sfn)) {
+        BIT_SET(imp_bad, e);
         return 0;
     }
-    path[0] = 0;
-    if (en->dir) {
-        strcpy(path, cur.dirs[en->dir]);
+    if (imp_ent.dir)
         strcat(path, "/");
-    }
+    else
+        path[0] = 0;
     strcat(path, sfn);
     imp_fh = esx_f_open(path, ESX_MODE_R | ESX_MODE_OPEN_EXIST);
     if (imp_fh == 0xff) {
-        imp_bad[e] = 1;
+        BIT_SET(imp_bad, e);
         return 0;
     }
     imp_active = 1;
@@ -701,7 +972,7 @@ static uint8_t imp_start(uint8_t e)
     imp_band = 0xff;
     imp_rows = 0;
     esx_f_seek(imp_fh, off + (uint32_t)imp_r * imp_stride, ESX_SEEK_SET);
-    imp_new = art_rec[e] == 0xff;
+    imp_new = imp_ent.art == NONE16;
     if (imp_new) {
         if (art_count >= ART_MAX) {
             imp_fail();
@@ -723,7 +994,7 @@ static uint8_t imp_start(uint8_t e)
             return 0;
         }
     } else
-        imp_rec = art_rec[e];
+        imp_rec = imp_ent.art;
     return 1;
 }
 
@@ -755,30 +1026,31 @@ static void imp_band_done(void)
 /* The picture is complete: record its title and stamp, then (last) the count. */
 static void imp_finish(void)
 {
-    const struct entry *en = &cur.entries[imp_e];
     uint8_t hd[2];
     static char title[ART_TITLE];
-    uint16_t stamp[2];
+    uint16_t stamp[2], *sp;
     memset(title, 0, sizeof title);
-    strcpy(title, en->title);
-    stamp[0] = en->stime;
-    stamp[1] = en->sdate;
+    strcpy(title, imp_ent.title);
+    stamp[0] = imp_ent.stime;
+    stamp[1] = imp_ent.sdate;
     esx_f_seek(art_fh, ART_KEYS_OFF + (uint32_t)imp_rec * ART_TITLE, ESX_SEEK_SET);
     esx_f_write(art_fh, title, ART_TITLE);
     esx_f_seek(art_fh, ART_STAMPS_OFF + (uint32_t)imp_rec * 4, ESX_SEEK_SET);
     esx_f_write(art_fh, stamp, 4);
-    memcpy(ART_KEY(imp_rec), title, ART_TITLE);
-    ART_STAMPS[imp_rec * 2] = stamp[0];
-    ART_STAMPS[imp_rec * 2 + 1] = stamp[1];
+    memcpy(art_title(imp_rec), title, ART_TITLE);
+    sp = art_stamp(imp_rec);
+    sp[0] = stamp[0];
+    sp[1] = stamp[1];
     if (imp_new) {
+        art_hash_add(imp_rec, imp_ent.h16);
         art_count++;
-        hd[0] = art_count;
-        hd[1] = 0;
+        hd[0] = (uint8_t)art_count;
+        hd[1] = (uint8_t)(art_count >> 8);
         esx_f_seek(art_fh, 4, ESX_SEEK_SET);
         esx_f_write(art_fh, hd, 2);
     }
-    art_rec[imp_e] = imp_rec;
-    art_done[imp_e] = 0; /* so it is shown */
+    ent_ptr(base_cur, imp_e)->art = imp_rec;
+    BIT_CLR(art_done, imp_e); /* so it is shown */
     imp_abort();
 }
 
@@ -845,22 +1117,33 @@ static void imp_step(void)
 }
 
 /* The next game whose .bmp has not been imported yet (or has changed since), nearest the top of the
- * screen first, as view positions: view[first..] then wrapping. 0xff if there is none. */
-static uint8_t imp_pick(uint16_t first_pos)
+ * screen first, as entry numbers: view[first_pos..] then wrapping. NONE16 if there is none. */
+static uint16_t imp_pick(uint16_t first_pos)
 {
-    uint8_t i, n = view_count, e, pos;
+    uint16_t i, n = view_count, e, pos, stime, sdate, art, *sp;
+    struct entry *p;
     if (!n)
-        return 0xff;
+        return NONE16;
     for (i = 0; i < n; i++) {
-        pos = (uint8_t)((first_pos + i) % n);
-        e = view[pos];
-        if ((!cur.entries[e].stime && !cur.entries[e].sdate) || imp_bad[e])
+        pos = first_pos + i;
+        if (pos >= n)
+            pos -= n;
+        e = view_at(pos);
+        if (BIT_GET(imp_bad, e))
             continue;
-        if (art_rec[e] == 0xff || ART_STAMPS[art_rec[e] * 2] != cur.entries[e].stime ||
-            ART_STAMPS[art_rec[e] * 2 + 1] != cur.entries[e].sdate)
+        p = ent_ptr(base_cur, e);
+        stime = p->stime;
+        sdate = p->sdate;
+        art = p->art;
+        if (!stime && !sdate)
+            continue;
+        if (art == NONE16)
+            return e;
+        sp = art_stamp(art);
+        if (sp[0] != stime || sp[1] != sdate)
             return e;
     }
-    return 0xff;
+    return NONE16;
 }
 
 /* ---- screen ----
@@ -879,19 +1162,19 @@ static uint8_t imp_pick(uint16_t first_pos)
 #define SCROLL_STEP 8 /* pixels per frame */
 
 static uint16_t scroll_px, scroll_to;
-static uint8_t drawn[4]; /* which grid row each ring slot holds; 0xff = none */
+static uint16_t drawn[4]; /* which grid row each ring slot holds; NONE16 = none */
 
 /* A favourite wears a small star badge in the top right of its picture. The picture is drawn over
  * the badge's place, so this is called after the picture, whichever way it got there. */
 #define BADGE_W 12
 #define BADGE_H 10
-static void draw_badge(uint8_t i)
+static void draw_badge(uint16_t i)
 {
     uint8_t slot = (i / GRID_COLS) & 3;
     uint16_t x = (i % GRID_COLS) * CELL_W + 4 + ART_W - BADGE_W;
     uint8_t col = x / 4 + 1; /* text cell inside the badge */
     tm_clear_rect(col, slot * 8 + 1, 2, 1);
-    if (!e_fav[view[i]])
+    if (!ent_ptr(base_cur, view_at(i))->fav)
         return;
     l2_rect(x, slot * CELL_H + 8, BADGE_W, BADGE_H, C_BG);
     tm_text(col, slot * 8 + 1, "*", T_HILITE, 1);
@@ -902,19 +1185,22 @@ static const uint8_t tints[8] = {0x90, 0x34, 0x2a, 0xb4, 0x6e, 0x92, 0x1b, 0x8d}
 /* A tile: panel, picture area, two lines of title. `fresh` paints the picture area (a tint; the real
  * picture follows from art_pump) - without it only what depends on the selection is repainted, so
  * moving the selection never touches, or re-reads, the pictures. */
-static void draw_tile(uint8_t i, uint8_t fresh)
+static void draw_tile(uint16_t i, uint8_t fresh)
 {
-    const struct entry *e = &cur.entries[view[i]];
-    uint8_t row = i / GRID_COLS, slot = row & 3, sel = i == selected, pc = sel ? C_PANEL_SEL : C_PANEL;
+    static struct entry te;
+    uint16_t ei = view_at(i);
+    uint16_t row = i / GRID_COLS;
+    uint8_t slot = row & 3, sel = i == selected, pc = sel ? C_PANEL_SEL : C_PANEL;
     uint16_t x = (i % GRID_COLS) * CELL_W;
     uint8_t y = slot * CELL_H, h = 0, n, c, tcol, trow, brk;
     const char *p;
+    ent_get(base_cur, ei, &te);
     if (fresh) {
-        for (p = e->title; *p; p++)
+        for (p = te.title; *p; p++)
             h += (uint8_t)*p;
         l2_rect(x + 2, y + 2, CELL_W - 4, CELL_H - 4, pc);
         l2_rect(x + 4, y + 4, ART_W, ART_H, tints[h & 7]);
-        art_done[view[i]] = 0;
+        BIT_CLR(art_done, ei);
         draw_badge(i);
     } else {
         l2_rect(x + 2, y + 2, CELL_W - 4, 2, pc);          /* the panel round the picture */
@@ -926,26 +1212,27 @@ static void draw_tile(uint8_t i, uint8_t fresh)
     trow = slot * 8 + 5;
     tm_clear_rect(tcol, trow, TILE_CHARS, 2);
     /* two lines, the break at the last space that fits */
-    n = strlen(e->title);
+    n = strlen(te.title);
     brk = n;
     if (n > TILE_CHARS) {
         brk = TILE_CHARS;
         for (c = TILE_CHARS; c > 0; c--)
-            if (e->title[c] == ' ') {
+            if (te.title[c] == ' ') {
                 brk = c;
                 break;
             }
     }
-    tm_text(tcol, trow, e->title, sel ? T_HILITE : T_WHITE, brk);
-    p = e->title + brk;
+    tm_text(tcol, trow, te.title, sel ? T_HILITE : T_WHITE, brk);
+    p = te.title + brk;
     while (*p == ' ')
         p++;
     tm_text(tcol, trow + 1, p, sel ? T_HILITE : T_DIM, TILE_CHARS);
 }
 
-static void draw_row(uint8_t r)
+static void draw_row(uint16_t r)
 {
-    uint8_t slot = r & 3, i;
+    uint8_t slot = r & 3;
+    uint16_t i;
     l2_rect(0, slot * CELL_H, SCR_W, CELL_H, C_BG);
     tm_clear_rect(0, slot * 8, TM_COLS, 8);
     for (i = r * GRID_COLS; i < r * GRID_COLS + GRID_COLS && i < view_count; i++)
@@ -956,7 +1243,7 @@ static void draw_row(uint8_t r)
 /* Make sure every row that is (even partly) in view at the current scroll is in the ring. */
 static void ensure_rows(void)
 {
-    uint8_t r, last = (scroll_px + VIEW_H - 1) / CELL_H;
+    uint16_t r, last = (scroll_px + VIEW_H - 1) / CELL_H;
     for (r = scroll_px / CELL_H; r <= last; r++)
         if (drawn[r & 3] != r)
             draw_row(r);
@@ -965,7 +1252,7 @@ static void ensure_rows(void)
 /* One thumbnail per call: the first visible tile that has a picture and does not show it yet. */
 static void art_pump(void)
 {
-    uint8_t r, last, i, e;
+    uint16_t r, last, i, e, a;
     if (art_fh == 0xff)
         return;
     last = (scroll_px + VIEW_H - 1) / CELL_H;
@@ -973,20 +1260,21 @@ static void art_pump(void)
         if (drawn[r & 3] != r)
             continue;
         for (i = r * GRID_COLS; i < r * GRID_COLS + GRID_COLS && i < view_count; i++) {
-            e = view[i];
-            if (art_rec[e] != 0xff && !art_done[e]) {
-                esx_f_seek(art_fh, ART_DATA_OFF + (uint32_t)art_rec[e] * ART_BYTES, ESX_SEEK_SET);
+            e = view_at(i);
+            a = ent_ptr(base_cur, e)->art;
+            if (a != NONE16 && !BIT_GET(art_done, e)) {
+                esx_f_seek(art_fh, ART_DATA_OFF + (uint32_t)a * ART_BYTES, ESX_SEEK_SET);
                 esx_f_read(art_fh, ART_THUMB, ART_BYTES);
                 l2_blit_rows((i % GRID_COLS) * CELL_W + 4, (r & 3) * CELL_H + 4, ART_W, ART_H, ART_THUMB);
                 draw_badge(i);
-                art_done[e] = 1;
+                BIT_SET(art_done, e);
                 return;
             }
         }
     }
 }
 
-static void redraw_tile(uint8_t i)
+static void redraw_tile(uint16_t i)
 {
     if (drawn[(i / GRID_COLS) & 3] == i / GRID_COLS)
         draw_tile(i, 0);
@@ -994,10 +1282,12 @@ static void redraw_tile(uint8_t i)
 
 /* Header and footer text. The tilemap's rows 0-1 and 2-3 are never used by the grid (its text is in
  * rows 5-6 of each 8-row cell), and the Copper shows them at the top and bottom of the screen. */
-static char *put_num(char *p, uint8_t n)
+static char *put_num(char *p, uint16_t n)
 {
+    if (n >= 1000)
+        *p++ = '0' + n / 1000;
     if (n >= 100)
-        *p++ = '0' + n / 100;
+        *p++ = '0' + n / 100 % 10;
     if (n >= 10)
         *p++ = '0' + n / 10 % 10;
     *p++ = '0' + n % 10;
@@ -1006,6 +1296,8 @@ static char *put_num(char *p, uint8_t n)
 
 static void draw_bars(void)
 {
+    static struct entry be;
+    static char dbuf[SHORT_PATH_MAX];
     char buf[40], *p;
     tm_target(1);
     tm_clear_rect(0, 0, TM_COLS, 4);
@@ -1027,7 +1319,7 @@ static void draw_bars(void)
         strcpy(p, " of ");
         p += 4;
     }
-    p = put_num(p, cur.count);
+    p = put_num(p, cur_count);
     strcpy(p, " items");
     tm_text(44, 1, buf, T_BAR, 18);
     if (scanning)
@@ -1035,24 +1327,25 @@ static void draw_bars(void)
     else if (imp_active)
         tm_text(64, 1, "importing art...", T_BAR, 16);
     if (view_count) {
-        const struct entry *e = &cur.entries[view[selected]];
-        tm_text(2, 2, e->title, T_WHITE, 76);
-        tm_text(2, 3, cur.dirs[e->dir][0] ? cur.dirs[e->dir] : ".", T_BAR, 60);
-        if (e_fav[view[selected]])
+        ent_get(base_cur, view_at(selected), &be);
+        dir_path(dirs_cur, be.dir, dbuf);
+        tm_text(2, 2, be.title, T_WHITE, 76);
+        tm_text(2, 3, dbuf[0] ? dbuf : ".", T_BAR, 60);
+        if (be.fav)
             tm_text(66, 3, "* favourite", T_HILITE, 11);
     } else
-        tm_text(2, 2, !cur.count ? (scanning ? "Looking..." : "No .nex files found") : "No matches", T_WHITE, 40);
+        tm_text(2, 2, !cur_count ? (scanning ? "Looking..." : "No .nex files found") : "No matches", T_WHITE, 40);
     tm_target(0);
 }
 
 /* Scroll so that the selected row is in view, and draw everything from scratch, no animation. */
 static void scroll_target(void)
 {
-    uint8_t row = selected / GRID_COLS, top = scroll_to / CELL_H;
+    uint16_t row = selected / GRID_COLS, top = scroll_to / CELL_H;
     if (row < top)
-        scroll_to = (uint16_t)row * CELL_H;
+        scroll_to = row * CELL_H;
     else if (row >= top + GRID_ROWS)
-        scroll_to = (uint16_t)(row - GRID_ROWS + 1) * CELL_H;
+        scroll_to = (row - GRID_ROWS + 1) * CELL_H;
 }
 
 /* The selection frame slides to the selected tile instead of jumping. Its position is kept in grid
@@ -1116,9 +1409,9 @@ static void scroll_step(void)
     frame_update();
 }
 
-static void move_sel(uint8_t to)
+static void move_sel(uint16_t to)
 {
-    uint8_t old = selected;
+    uint16_t old = selected;
     selected = to;
     redraw_tile(old);
     redraw_tile(to);
@@ -1126,52 +1419,84 @@ static void move_sel(uint8_t to)
     draw_bars();
 }
 
+/* Is the rescan (nxt) the same as what is shown (cur)? Only what the scan itself fills in is compared. */
+static uint8_t scan_same(void)
+{
+    static struct entry a, b;
+    uint16_t i;
+    if (cur_count != nxt_count)
+        return 0;
+    if (memcmp(dset(dirs_cur), dset(dirs_nxt), sizeof(struct dirset)))
+        return 0;
+    for (i = 0; i < cur_count; i++) {
+        ent_get(base_cur, i, &a);
+        ent_get(base_nxt, i, &b);
+        memset((uint8_t *)&a + DYN_OFF, 0, DYN_LEN);
+        memset((uint8_t *)&b + DYN_OFF, 0, DYN_LEN);
+        if (memcmp(&a, &b, sizeof a))
+            return 0;
+    }
+    return 1;
+}
+
 /* The rescan has finished: swap it in if it differs from the cache, keeping the same item selected. */
 static void finish_scan(void)
 {
-    static char file[13];
-    static char dir[SHORT_PATH_MAX];
-    uint8_t i, keep = 0xff, had = view_count != 0;
-    if (!memcmp(&cur, &nxt, sizeof cur))
+    uint16_t i, keep = NONE16;
+    uint32_t key = 0;
+    uint8_t had = view_count != 0, t;
+    uint16_t o;
+    if (scan_same())
         return;
-    if (had) {
-        const struct entry *e = &cur.entries[view[selected]];
-        strcpy(file, e->file);
-        strcpy(dir, cur.dirs[e->dir]);
-    }
+    if (had)
+        key = ent_ptr(base_cur, view_at(selected))->key;
     imp_abort(); /* it indexes into cur */
-    memcpy(&cur, &nxt, sizeof cur);
-    for (i = 0; had && i < cur.count; i++)
-        if (!strcmp(cur.entries[i].file, file) && !strcmp(cur.dirs[cur.entries[i].dir], dir)) {
+    t = base_cur;
+    base_cur = base_nxt;
+    base_nxt = t;
+    o = dirs_cur;
+    dirs_cur = dirs_nxt;
+    dirs_nxt = o;
+    cur_count = nxt_count;
+    idx_save();
+    attach_all();
+    rebuild_view(NONE16, 1);
+    for (i = 0; had && i < cur_count; i++)
+        if (ent_ptr(base_cur, i)->key == key) {
             keep = i;
             break;
         }
-    idx_save();
-    attach_state();
-    art_attach();
-    rebuild_view(keep);
+    for (i = 0; keep != NONE16 && i < view_count; i++)
+        if (view_at(i) == keep) {
+            selected = i;
+            break;
+        }
 }
 
 static void launch(void)
 {
     static char cmd[13 + 4 + 1];
-    struct entry *e = &cur.entries[view[selected]];
+    static struct entry le;
+    static char dbuf[SHORT_PATH_MAX];
+    ent_get(base_cur, view_at(selected), &le);
+    dir_path(dirs_cur, le.dir, dbuf);
     /* The cache can be out of date: make sure it is really there. If not, rescan instead. */
-    if (!still_there(e)) {
+    if (!still_there(&le)) {
         scan_begin();
         return;
     }
-    note_launch(e); /* last-launched and count are saved before handing over: NEX does not come back */
+    note_launch(le.key); /* last-launched and count are saved before handing over: NEX does not come back */
     imp_abort();
     if (art_fh != 0xff)
         esx_f_close(art_fh);
+    far_done();
     video_done();
     keys_give_back();
     intrinsic_ei();
-    if (e->dir)
-        esx_f_chdir(cur.dirs[e->dir]);
+    if (le.dir)
+        esx_f_chdir(dbuf);
     strcpy(cmd, "run ");
-    strcat(cmd, e->file);
+    strcat(cmd, le.file);
     esx_m_execcmd(cmd); /* does not return on success */
     go_home();
     intrinsic_di();
@@ -1184,25 +1509,34 @@ static void launch(void)
  * the selection goes with it. Saved at once, since a favourite should not depend on launching. */
 static void toggle_favourite(void)
 {
-    uint8_t e = selected_entry();
+    uint16_t e = selected_entry();
     struct rec *r;
-    if (e == 0xff)
+    uint8_t fav;
+    if (e == NONE16)
         return;
-    r = rec_for(&cur.entries[e]);
+    r = rec_for(ent_ptr(base_cur, e)->key);
     r->fav ^= 1;
-    e_fav[e] = r->fav;
+    fav = r->fav;
+    ent_ptr(base_cur, e)->fav = fav;
     state_save();
-    rebuild_view(e);
+    rebuild_view(e, 1);
     draw_all();
 }
 
 /* Background work: importing pictures from .bmp files, a few rows per call, visible tiles first. */
 static void imp_work(void)
 {
-    uint8_t e, was = imp_active;
+    uint8_t was = imp_active;
+    uint16_t e;
     if (!imp_active) {
+        if (imp_idle)
+            return;
         e = imp_pick((scroll_px / CELL_H) * GRID_COLS);
-        if (e == 0xff || !imp_start(e))
+        if (e == NONE16) {
+            imp_idle = 1;
+            return;
+        }
+        if (!imp_start(e))
             return;
     } else
         imp_step();
@@ -1210,10 +1544,10 @@ static void imp_work(void)
         draw_bars();
 }
 
-/* Re-filter or re-sort, keeping the same game selected where it survives. */
-static void refresh_view(void)
+/* Re-filter, keeping the same game selected where it survives; `resort` after a change of sort order. */
+static void refresh_view(uint8_t resort)
 {
-    rebuild_view(selected_entry());
+    rebuild_view(selected_entry(), resort);
     draw_all();
 }
 
@@ -1222,20 +1556,21 @@ void main(void)
     uint16_t k, last = 0, pressed;
     uint8_t c, last_c = 0;
     esx_f_getcwd(home);
-    idx_load();   /* the last known list, drawn at once... */
-    state_load();
-    attach_state();
-    art_open();
-    art_attach();
-    rebuild_view(0xff);
-    scan_begin(); /* ...while the real directory is read behind it */
+    far_init();
     /* Shelf polls; with the ROM's interrupt running, a key press makes it scan the keyboard and
      * write to system variables as if BASIC were running (and in JNext ends up at the BASIC
      * prompt). Interrupts go back on before anything is launched. */
     intrinsic_di();
-    video_init();
+    video_init(); /* also puts the CPU at 28 MHz: loading and sorting a big library is work */
     keys_take_over();
-    draw_all();
+    scan_begin();
+    draw_all();   /* an empty shell while the cache loads... */
+    idx_load();   /* ...then the last known list, drawn at once... */
+    state_load();
+    art_open();
+    attach_all();
+    rebuild_view(NONE16, 1);
+    draw_all();   /* ...while the real directory is read behind it */
     for (;;) {
         if (scanning) {
             scan_step();
@@ -1261,23 +1596,23 @@ void main(void)
             move_sel(selected + 1);
         if (pressed & K_TRUE_VIDEO) { /* next sort order */
             sort_mode = (sort_mode + 1) % SORT_N;
-            refresh_view();
+            refresh_view(1);
         }
         if (pressed & K_EXTEND)
             toggle_favourite();
         if (pressed & K_INV_VIDEO) { /* reverse it */
             sort_rev ^= 1;
-            refresh_view();
+            refresh_view(1);
         }
         if (pressed & K_DELETE && flen) {
             filter[--flen] = 0;
-            refresh_view();
+            refresh_view(0);
         }
         if (pressed & K_BREAK) {
             if (flen) { /* clear the filter... */
                 flen = 0;
                 filter[0] = 0;
-                refresh_view();
+                refresh_view(0);
             } else if (!scanning) { /* ...or, with none, rescan the folders */
                 scan_begin();
                 draw_bars();
@@ -1303,7 +1638,7 @@ void main(void)
             } else if (c > ' ' && c < 127 && flen < FILTER_MAX) {
                 filter[flen++] = c;
                 filter[flen] = 0;
-                refresh_view();
+                refresh_view(0);
             } else if (c == ' ' && flen && filter[flen - 1] != ' ' && flen < FILTER_MAX) {
                 filter[flen++] = ' ';
                 filter[flen] = 0;

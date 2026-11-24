@@ -329,3 +329,75 @@ tables (the count last, so a reset mid-import loses one picture).
   the rescan, or both); that is the next structural job, ahead of more features.
 - Not tried: hardware timing (a 983 KB BMP took about 25 s in JNext, mostly the emulated pixel loop), the
   esxDOS seek/write behaviour at the end of a file, BMP variants (RLE, 4-bit, bitfield 32-bit), an `art/` folder.
+
+## 16. Memory plan: a banked library (round 11)
+
+**Decision:** the program (code, a little data, the stack) stays in $8000-$DFFF and the whole library
+moves into 8K pages, one of which at a time is paged into MMU slot 7 ($E000-$FFFF), the "window"
+(`src/far.h`, `src/far.c`). Capacity went from 64 games and 16 folders to **1024 games and 64 folders**
+(`MAX_ENTRIES`, `MAX_DIRS`), at 1000 entries about 64 KB of pages and under 2.4 KB of program data.
+
+What candycrisis taught (`next_mem.h`) and what Shelf took from it:
+- Fixed 8K page numbers from 28 up are free for a NEX (candycrisis uses 28-206, rockfall the same).
+  Banks 5, 2, 0 stay as loaded; the Layer 2 pages are 18-27 as before. Pages are plentiful (the whole
+  library is about 30 of them), so nothing is squeezed.
+- candycrisis moves *code* into banks and calls it through stubs (`far_call.asm`). Shelf only banks *data*:
+  its code is 18 KB, it fits, and a data window needs no stubs. Dropping z88dk's stdio terminal drivers
+  (`-startup=31`, as candycrisis) saved 3.4 KB of code, and `REGISTER_SP=0xdff0` puts the stack below the window.
+- esxDOS reads and writes go straight into the window (the divMMC sees the CPU's current mapping).
+  **A transfer must not end at $10000:** a read of 8192 bytes into $E000 hung JNext; every transfer is
+  now at most 4096 bytes (`ent_io`, the atlas title reads).
+- `far_map()` always writes NextReg $57; it does not cache, since an esxDOS call is not trusted to
+  leave MMU7 alone and an OUT costs nothing. Before a handover `far_done()` puts the original page back.
+
+The page map (kept in `far.h`):
+`28-35` entries A, `36-43` entries B, `44` folders (two sets), `45` order/view/merge scratch,
+`46` launch records, `47-50` atlas titles, `51` atlas stamps + title hashes, `52` atlas hash table.
+
+Consequences, all in `main.c`:
+- **One 64-byte record per game** holds everything about it: title, folder, favourite, launch history,
+  atlas record, 8.3 name, sidecar stamp, key, title hash. The first 39 bytes (`struct skey`) are all
+  sorting reads. **cur and nxt are two sets of pages**: a rescan that differs just swaps the page numbers
+  (no copy), and "did it change" compares only what the scan fills in (not `fav..art`).
+- **A pointer into the window is good only until the next `far_map()`.** Code copies out what it needs
+  first (`ent_get`, `dir_path`). One window is enough that way; a second one (MMU1) was considered and
+  rejected, because it would have to be switched back to ROM around every esxDOS call.
+- **Sorting is separate from filtering.** `order[]` holds every entry sorted (a stable bottom-up merge
+  sort, redone only when the sort, a favourite or the library changes); `view[]` is `order` filtered by
+  the typed text, which is cheap enough for every key. Sorting 1000 entries takes about 1.2 s at 28 MHz
+  (JNext, in frames); typing a filter is instant.
+- **Sidecars** are paired after a folder is read, by a second read of that folder and a 16-bit title hash
+  (the first design, a list of pictures seen before their game, did not scale). The atlas title table is
+  searched through a hash table in its own page, so attaching 1000 games to the atlas is not 1M strcasecmps.
+- The atlas is now **SAR3**: 1024 records (36 KB of tables in front of the pictures; `mkart.py` writes it
+  too). The cache is `SHX3` (header, folders, then only `count` entries); the history is `SHL3` (it still
+  reads `SHL2`, so existing favourites survive).
+- **The program runs at 28 MHz from the start** (`video_init()` first): at 3.5 MHz the start-up sort of a big
+  library took ten seconds.
+- Importing no longer polls forever: `imp_idle` is set when nothing is left to import, and cleared when the
+  library changes.
+
+JNext, with `tools/mkbig.py test/big 1000` (1000 empty .nex over 6 folders): scan, sort, cache and
+filter work; the earlier tests (nav, filter-sort, favourites, history, import, scroll, thumbnails
+with an `mkart.py` atlas) all still pass.
+
+**Known costs, in the order they will hurt:**
+1. Scanning a folder with hundreds of games is one blocking step (the keys are read per folder, not per
+   file): the first-ever scan of a 1000-game folder holds the UI for several seconds. Fix: keep the
+   directory handle open and read a few entries per loop (the same shape as the importer).
+2. Sorting is ~1 s per change at 1000 games. Fix: keep a pre-computed name rank per entry (saved in the
+   cache), so every sort compares numbers.
+3. `attach_all` is O(games x launch records).
+
+### To do (from the user)
+- **Use the blitter for Layer 2 drawing** (panels, thumbnails). It needs neither source nor destination
+  paged into the Z80's memory, so drawing would not touch MMU0 and could be started from the interrupt.
+  The newest core has it; it is undocumented, so only when the Z80 drawing is a problem.
+- **Never delay the scroll for the card.** A tile whose picture has not been read yet is drawn as a
+  placeholder (the tint it already has) and filled in when the read finishes. The scroll already works
+  this way for pictures; the row-draw itself (panels and text) must stay fast and card-free.
+- **Realtime in the interrupt, background in the main loop.** Interrupt: key polling, selection state,
+  the frame sprite's easing, the scroll step and the Copper patch (only NextReg writes; no esxDOS, no
+  MMU0, save and restore the selected NextReg, and the IM2 table and handler must live below $E000 now).
+  Background: card reads, importing, drawing rows and pictures. Scrolling advances only as far as the
+  rows already drawn.

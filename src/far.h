@@ -1,0 +1,47 @@
+/* Shelf's banked data. The program (code, a little data, the stack) sits in $8000-$DFFF; the library
+ * does not: it lives in 8K pages, and one of them at a time is paged into MMU slot 7 ($E000-$FFFF).
+ *
+ *   $0000-$3fff  ROM (esxDOS calls); MMU0 is borrowed briefly to draw into Layer 2 (video.c)
+ *   $4000-$7fff  bank 5: the importer's buffers ($4000-$57ff, the ULA bitmap is unused), the header map
+ *                ($5800), the grid's tilemap ($6000), the tile patterns ($7400)
+ *   $8000-$dfff  the program: code, data, the stack down from $dff0
+ *   $e000-$ffff  the window: one of the pages below (far_map)
+ *
+ * The window is a single 8K page, so a pointer into it is only good until the next far_map(): code
+ * copies what it needs into main memory first (ent_get, dir_path...). esxDOS calls may read or write
+ * straight into the window. Page numbers are 8K pages (NextReg $57); 28 and up are free for a NEX
+ * (the same range rockfall and candycrisis use).
+ *
+ *   28-35   entry table, set A      128 entries of 64 bytes per page
+ *   36-43   entry table, set B      the table "cur" shows is one of these, the rescan "nxt" the other
+ *   44      folders                 two sets, 2560 bytes apart
+ *   45      indexes                 order (all entries, sorted), view (filtered), merge scratch; 2K each
+ *   46      launch history          records of 9 bytes
+ *   47-50   atlas titles            256 per page, 32 bytes each
+ *   51      atlas stamps and title hashes
+ *   52      atlas hash table
+ */
+#ifndef FAR_H
+#define FAR_H
+#include <stdint.h>
+#include <arch/zxn.h>
+
+#define FAR_WIN ((uint8_t *)0xe000)
+#define NR_MMU7 0x57
+
+#define PG_ENT_A 28
+#define PG_ENT_B 36
+#define PG_DIRS 44
+#define PG_IDX 45
+#define PG_STATE 46
+#define PG_ART_T 47
+#define PG_ART_S 51
+#define PG_ART_H 52
+
+/* Always writes the register: an esxDOS call is not trusted to leave MMU7 alone, and an OUT is cheap. */
+#define far_map(p) ZXN_WRITE_REG(NR_MMU7, (p))
+
+void far_init(void); /* remember the page that was in the window */
+void far_done(void); /* put it back: before handing over to another program */
+
+#endif

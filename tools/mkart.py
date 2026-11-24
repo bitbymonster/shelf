@@ -8,10 +8,10 @@ crops the middle 2:1 band, scales it to 72x36 and quantises it to the Next's RRR
 ordered dithering. Files without a loading screen simply get no thumbnail (Shelf draws a tint).
 
 File format (all little-endian), shared with Shelf, which also appends to it when it imports .bmp files:
-    0      "SAR2"  u16 count  u8 width(72)  u8 height(36)
-    8      64 titles of 32 bytes: file name without ".nex", at most 30 characters, NUL padded
-    2056   64 stamps of 4 bytes (time, date of the .bmp a picture came from; 0 here)
-    2312   64 pictures of 72*36 bytes, row by row, each byte RRRGGGBB, which is also the palette index Shelf uses
+    0      "SAR3"  u16 count  u8 width(72)  u8 height(36)
+    8      1024 titles of 32 bytes: file name without ".nex", at most 30 characters, NUL padded
+    32776  1024 stamps of 4 bytes (time, date of the .bmp a picture came from; 0 here)
+    36872  1024 pictures of 72*36 bytes, row by row, each byte RRRGGGBB, which is also the palette index Shelf uses
   (only the first `count` of each are meaningful; the tables are always full size)
 Titles are matched case-insensitively and without the folder, so two games with the same name in
 different folders share a thumbnail.
@@ -19,7 +19,7 @@ different folders share a thumbnail.
 import os, struct, sys
 
 W, H = 72, 36
-MAX_RECORDS = 64
+MAX_RECORDS = 1024
 BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
 
 
@@ -128,7 +128,7 @@ def main():
             print('  thumbnail:', name)
     recs = list(found.values())[:MAX_RECORDS]
     with open(out_path, 'wb') as f:
-        f.write(b'SAR2' + struct.pack('<HBB', len(recs), W, H))
+        f.write(b'SAR3' + struct.pack('<HBB', len(recs), W, H))
         for i in range(MAX_RECORDS):
             f.write((recs[i][0].encode('latin-1', 'replace')[:30] if i < len(recs) else b'').ljust(32, b'\0'))
         f.write(bytes(4 * MAX_RECORDS))            # stamps
