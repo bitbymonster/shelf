@@ -149,3 +149,34 @@ path, a stale-cache launch from a subfolder.
 
 Limits: 64 entries, 24 folders; the cache is a fixed 4 KB block, so growing those changes the format
 (the size check discards the old file).
+
+## 9. Grid UI on Layer 2 + tilemap (round 4)
+
+**Layers.** Priority `SUL` (NR $15 = %010 in bits 4:2): sprites over tilemap over Layer 2. ULA output
+is off (NR $68 bit 7). Layer 2 is 320x256x8 (NR $70 = $10) from 16K bank 9 (NR $12) and is clipped
+to 224 lines. In that mode memory is by column: pixel (x,y) is byte x*256+y, so a panel is one
+`memset` per column; reached by paging into MMU0 (NR $50) with interrupts off, $FF puts the ROM back.
+The tilemap is 80x32 (NR $6B = $C0), 2 bytes/cell, 4bpp tiles built at start from the z88dk system
+font (pixel 1 = ink, 0 = transparent, palette group chosen by the attribute's high nibble for colour).
+Map at $6000, tile definitions at $7400 (both bank 5, clear of the ULA screen and system variables
+so M_EXECCMD still finds BASIC intact). An 80-column cell is 4 pixels of the 320-wide screen:
+17 characters fit a 76-pixel tile and the ZX-style font stays legible.
+
+**Layout.** 4x3 tiles of 80x64 between a 16-line header and a 16-line footer (224 total). The panel is
+a Layer 2 rectangle; the thumbnail area is a tint from a hash of the name for now.
+
+**Tested in JNext:** screenshots of the grid, 2-D cursor movement, whole-row scroll at 15 items, and
+ENTER hands over (and the layers are put back: the launched program owns the screen).
+
+**Scrolling plan (not done).** Layer 2 (NR $17, wraps at 256 in this mode), the tilemap (NR $31,
+wraps at 32 rows) and sprites can all be scrolled a pixel at a time, and because both wrap, the
+buffer can be a ring: only the row coming into view needs drawing, not just 32 spare lines.
+The catch is that the header and footer scroll with everything else. Either they are drawn on
+the ring too (wrong), or the Copper rewrites NR $17/$31 at the line where the header ends, which
+is the obvious tool: a handful of copper words, with the scroll value patched each frame.
+
+**Sprites for thumbnails (not done).** 128 sprites, 16 KB of pattern memory. A 64x48 thumbnail is 12
+sprites of 16x16; at 4bpp that is 12 patterns (1.5 KB), so about 10 thumbnails on screen at once,
+which is fewer than the 12 tiles in view. The upside is a 16-colour palette per sprite (palette offset),
+which suits per-game art. Drawing thumbnails straight into Layer 2 has no count limit but shares one
+256-colour palette. Decide when there are images to look at.

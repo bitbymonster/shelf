@@ -1,0 +1,21 @@
+on frame when FRAME == 760 do
+    screenshot "build/grid1.png"
+end
+on frame when FRAME == 770 do
+    press "ext:right"
+end
+on frame when FRAME == 775 do
+    release "ext:right"
+end
+on frame when FRAME == 780 do
+    press "ext:down"
+end
+on frame when FRAME == 785 do
+    release "ext:down"
+end
+on frame when FRAME == 830 do
+    screenshot "build/grid2.png"
+end
+on frame when FRAME == 850 do
+    exit 0
+end

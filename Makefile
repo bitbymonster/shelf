@@ -5,8 +5,8 @@ export PATH := $(Z88DK)/bin:$(PATH)
 
 CFLAGS = +zxn -vn -clib=sdcc_iy -startup=1 -SO3 --max-allocs-per-node200000 -subtype=nex
 
-build/shelf.nex: src/main.c | build
-	$(Z88DK)/bin/zcc $(CFLAGS) $< -o build/shelf -create-app
+build/shelf.nex: src/video.c src/video.h src/font8x8.h src/main.c | build
+	$(Z88DK)/bin/zcc $(CFLAGS) src/main.c src/video.c -o build/shelf -create-app
 
 build:
 	mkdir -p build

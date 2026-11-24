@@ -15,13 +15,13 @@
 #include <intrinsic.h>
 #include <stdio.h>
 #include <string.h>
+#include "video.h"
 
 #define MAX_ENTRIES 64
 #define MAX_DIRS 24
 #define MAX_DEPTH 4
 #define SHORT_PATH_MAX 48 /* a directory's path made of 8.3 names, "A/B~1/C" */
 #define LFN_SHOW 30       /* columns of the long name the 32-column screen has room for */
-#define ROWS 20           /* list rows on screen */
 
 /* ---- extended keys (NextReg 0xB0/0xB1, active high) ---- */
 #define NR_EXT_KEYS_0 0xb0
@@ -42,8 +42,6 @@
 #define K_CAPS_LOCK 0x0200u /* B1 bit 1 */
 #define K_EXTEND 0x0100u   /* B1 bit 0 */
 
-static uint8_t saved_nr68;
-
 static uint16_t ext_keys(void)
 {
     return ((uint16_t)ZXN_READ_REG(NR_EXT_KEYS_1) << 8) | ZXN_READ_REG(NR_EXT_KEYS_0);
@@ -51,13 +49,12 @@ static uint16_t ext_keys(void)
 
 static void keys_take_over(void)
 {
-    saved_nr68 = ZXN_READ_REG(NR_ULA_CONTROL);
-    ZXN_WRITE_REG(NR_ULA_CONTROL, saved_nr68 | NR68_CANCEL_EXTENDED);
+    ZXN_WRITE_REG(NR_ULA_CONTROL, ZXN_READ_REG(NR_ULA_CONTROL) | NR68_CANCEL_EXTENDED);
 }
 
 static void keys_give_back(void)
 {
-    ZXN_WRITE_REG(NR_ULA_CONTROL, saved_nr68);
+    ZXN_WRITE_REG(NR_ULA_CONTROL, ZXN_READ_REG(NR_ULA_CONTROL) & ~NR68_CANCEL_EXTENDED);
 }
 
 /* ---- the library ---- */
@@ -212,21 +209,113 @@ static uint8_t still_there(const struct entry *e)
     return !esx_f_stat(path, &st);
 }
 
-/* ---- screen ---- */
+/* ---- screen ----
+ * A grid of tiles, GRID_COLS across and GRID_ROWS visible, between a header and a footer bar.
+ * Panels are Layer 2 rectangles, text is tilemap characters (80 columns, so 4 pixels each in the
+ * 320-pixel space). Thumbnails will be sprites later; for now each tile has a tint made from its name. */
+#define GRID_COLS 4
+#define GRID_ROWS 3
+#define CELL_W 80
+#define CELL_H 64
+#define GRID_Y 16 /* below the header (two text rows) */
+#define TILE_CHARS 17 /* text columns inside a tile */
+
+static uint8_t top_row; /* first visible grid row */
+
+static void tile_pos(uint8_t i, uint16_t *x, uint8_t *y)
+{
+    uint8_t slot = i - top_row * GRID_COLS;
+    *x = (slot % GRID_COLS) * CELL_W;
+    *y = GRID_Y + (slot / GRID_COLS) * CELL_H;
+}
+
+static uint8_t tile_visible(uint8_t i)
+{
+    uint8_t r = i / GRID_COLS;
+    return r >= top_row && r < top_row + GRID_ROWS;
+}
+
+static void draw_tile(uint8_t i, uint8_t selected)
+{
+    const struct entry *e = &cur.entries[i];
+    uint16_t x;
+    uint8_t y, h = 0, n, c, col, row, brk;
+    const char *p;
+    tile_pos(i, &x, &y);
+    for (p = e->title; *p; p++)
+        h += (uint8_t)*p;
+    l2_rect(x + 2, y + 2, CELL_W - 4, CELL_H - 4, selected ? C_PANEL_SEL : C_PANEL);
+    l2_rect(x + 4, y + 4, CELL_W - 8, 34, C_ART0 + (h & 7));
+    col = x / 4 + 1; /* text columns are 4 pixels wide; one column of padding inside the panel */
+    row = y / 8 + 5;
+    tm_clear_rect(col, row, TILE_CHARS, 2);
+    /* two lines, the break at the last space that fits */
+    n = strlen(e->title);
+    brk = n;
+    if (n > TILE_CHARS) {
+        brk = TILE_CHARS;
+        for (c = TILE_CHARS; c > 0; c--)
+            if (e->title[c] == ' ') {
+                brk = c;
+                break;
+            }
+    }
+    tm_text(col, row, e->title, selected ? T_HILITE : T_WHITE, brk);
+    p = e->title + brk;
+    while (*p == ' ')
+        p++;
+    tm_text(col, row + 1, p, selected ? T_HILITE : T_DIM, TILE_CHARS);
+}
+
+static void draw_bars(uint8_t sel)
+{
+    char num[8];
+    uint8_t i;
+    l2_rect(0, 0, SCR_W, GRID_Y, C_BAR);
+    l2_rect(0, GRID_Y + GRID_ROWS * CELL_H, SCR_W, SCR_H - (GRID_Y + GRID_ROWS * CELL_H), C_BAR);
+    tm_clear_rect(0, 0, TM_COLS, 2);
+    tm_clear_rect(0, 26, TM_COLS, 2);
+    tm_text(2, 0, "SHELF", T_HILITE, 5);
+    /* item count, then the scan state */
+    i = cur.count;
+    num[0] = i >= 100 ? '0' + i / 100 : ' ';
+    num[1] = i >= 10 ? '0' + (i / 10) % 10 : ' ';
+    num[2] = '0' + i % 10;
+    strcpy(num + 3, i == 1 ? " item" : " items");
+    tm_text(2, 1, num, T_BAR, 9);
+    if (scanning)
+        tm_text(14, 1, "scanning...", T_BAR, 11);
+    if (cur.count) {
+        const struct entry *e = &cur.entries[sel];
+        tm_text(2, 26, e->title, T_WHITE, 76);
+        tm_text(2, 27, cur.dirs[e->dir][0] ? cur.dirs[e->dir] : ".", T_BAR, 60);
+    } else
+        tm_text(2, 26, scanning ? "Looking..." : "No .nex files found", T_WHITE, 40);
+}
+
 static void draw(uint8_t sel)
 {
-    uint8_t i, top = 0;
-    if (sel >= ROWS)
-        top = sel - ROWS + 1;
-    zx_cls(PAPER_BLACK | INK_WHITE);
-    printf("SHELF  %u item%s%s\n\n", cur.count, cur.count == 1 ? "" : "s", scanning ? "  scanning..." : "");
-#ifdef DEBUG_KEYS
-    printf("ext=%04x inkey=%u\n", ext_keys(), in_inkey());
-#endif
-    for (i = top; i < cur.count && i < top + ROWS; i++)
-        printf("%c%s\n", i == sel ? '>' : ' ', cur.entries[i].title);
-    if (!cur.count)
-        printf(scanning ? "Looking...\n" : "No .nex files found\n");
+    uint8_t i, first = top_row * GRID_COLS;
+    l2_rect(0, GRID_Y, SCR_W, GRID_ROWS * CELL_H, C_BG);
+    tm_clear_rect(0, 2, TM_COLS, 24);
+    for (i = first; i < cur.count && i < first + GRID_COLS * GRID_ROWS; i++)
+        draw_tile(i, i == sel);
+    draw_bars(sel);
+}
+
+static void move_sel(uint8_t *sel, uint8_t to)
+{
+    uint8_t row = to / GRID_COLS;
+    uint8_t old = *sel;
+    *sel = to;
+    if (row < top_row || row >= top_row + GRID_ROWS) {
+        top_row = row < top_row ? row : row - GRID_ROWS + 1;
+        draw(to);
+        return;
+    }
+    draw_tile(old, 0);
+    draw_tile(to, 1);
+    draw_bars(to);
 }
 
 /* The rescan has finished: swap it in if it differs from the cache, keeping the same item selected. */
@@ -264,6 +353,7 @@ static void launch(uint8_t sel)
         return;
     }
     /* A real launcher saves its state (last-launched, launch count) HERE, first. */
+    video_done();
     keys_give_back();
     intrinsic_ei();
     if (e->dir)
@@ -273,7 +363,15 @@ static void launch(uint8_t sel)
     esx_m_execcmd(cmd); /* does not return on success */
     go_home();
     intrinsic_di();
+    video_init();
     keys_take_over();
+}
+
+static void show_sel(uint8_t sel)
+{
+    uint8_t row = sel / GRID_COLS;
+    if (!tile_visible(sel))
+        top_row = row >= GRID_ROWS ? row - GRID_ROWS + 1 : 0;
 }
 
 void main(void)
@@ -287,6 +385,7 @@ void main(void)
      * write to system variables as if BASIC were running (and in JNext ends up at the BASIC
      * prompt). Interrupts go back on before anything is launched. */
     intrinsic_di();
+    video_init();
     keys_take_over();
     draw(sel);
     for (;;) {
@@ -294,29 +393,33 @@ void main(void)
             scan_step();
             if (!scanning) {
                 sel = finish_scan(sel);
+                show_sel(sel);
                 draw(sel);
             }
         }
         k = ext_keys();
         if (k != last) { /* act on a key going down, not on it being held */
             last = k;
-            if ((k & K_UP) && sel > 0)
-                draw(--sel);
-            else if ((k & K_DOWN) && sel + 1 < cur.count)
-                draw(++sel);
+            if ((k & K_UP) && sel >= GRID_COLS)
+                move_sel(&sel, sel - GRID_COLS);
+            else if ((k & K_DOWN) && sel + GRID_COLS < cur.count)
+                move_sel(&sel, sel + GRID_COLS);
+            else if ((k & K_DOWN) && sel / GRID_COLS < (cur.count - 1) / GRID_COLS)
+                move_sel(&sel, cur.count - 1); /* short last row */
+            else if ((k & K_LEFT) && sel > 0)
+                move_sel(&sel, sel - 1);
+            else if ((k & K_RIGHT) && sel + 1 < cur.count)
+                move_sel(&sel, sel + 1);
             else if ((k & K_BREAK) && !scanning) { /* force a rescan */
                 scan_begin();
                 draw(sel);
             }
         }
-#ifdef DEBUG_KEYS
-        { static uint8_t lk; uint8_t c = in_inkey(); if (c != lk) { lk = c; draw(sel); } }
-#endif
         if (cur.count && in_inkey() == 13) {
             launch(sel);
             draw(sel);
             if (!scanning)
-                printf("\nlaunch failed\n");
+                tm_text(2, 27, "launch failed", T_HILITE, 13);
         }
     }
 }

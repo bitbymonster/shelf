@@ -1,0 +1,30 @@
+on frame when FRAME == 720 do
+    press "ext:down"
+end
+on frame when FRAME == 725 do
+    release "ext:down"
+end
+on frame when FRAME == 740 do
+    press "ext:down"
+end
+on frame when FRAME == 745 do
+    release "ext:down"
+end
+on frame when FRAME == 760 do
+    press "ext:down"
+end
+on frame when FRAME == 765 do
+    release "ext:down"
+end
+on frame when FRAME == 800 do
+    screenshot "build/scroll1.png"
+end
+on frame when FRAME == 810 do
+    press "ENTER" for 3
+end
+on frame when FRAME == 900 do
+    screenshot "build/scroll2.png"
+end
+on frame when FRAME == 920 do
+    exit 0
+end
