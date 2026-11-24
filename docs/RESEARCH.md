@@ -285,3 +285,16 @@ selection frame and effects).
   explicit calls. If sprite code misbehaves again, suspect that first.
 - Another one: `for (uint8_t i = 0; i < 256; i++)` never ends. Pattern upload uses a 16-bit counter.
 - The panel highlight (blue margins and text strip) stays; the frame sits on the 2 px gutter.
+
+## 14. Favourites (round 9)
+
+- **EXTEND** (NR $B1 bit 0) toggles the selected game as a favourite. It was defined but unused.
+- Stored as a `fav` byte in the game's record in `shelf.dat`, written at once (not just at launch).
+  The record layout grew by a byte, so an old `shelf.dat` is discarded on first run.
+- The comparison puts favourites first, whatever the sort mode or reversal, then applies the sort within
+  each block. Filtering still works: favourites that match stay pinned.
+- A full state table never evicts a favourite while a non-favourite is available.
+- Marked with a star badge (small dark square and a tilemap `*`) in the picture's top right, drawn after
+  the picture, and "* favourite" in the footer.
+- Tested in JNext: toggle on two games, both pinned in name order; sort change keeps them pinned;
+  toggling off returns a game to the normal order with the selection kept.

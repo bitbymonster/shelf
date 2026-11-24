@@ -222,6 +222,7 @@ struct rec {
     char key[KEY_MAX];
     uint16_t last; /* launch sequence number; 0 = never */
     uint16_t count;
+    uint8_t fav; /* 1 = favourite: pinned to the top of the list */
 };
 struct state {
     char magic[4]; /* "SHLD" */
@@ -230,7 +231,8 @@ struct state {
     struct rec recs[MAX_STATE];
 };
 static struct state st;
-static uint16_t e_last[MAX_ENTRIES], e_count[MAX_ENTRIES]; /* st, looked up for each entry of cur */
+static uint16_t e_last[MAX_ENTRIES], e_count[MAX_ENTRIES];
+static uint8_t e_fav[MAX_ENTRIES]; /* st, looked up for each entry of cur */
 
 enum { SORT_NAME, SORT_RECENT, SORT_PLAYED, SORT_FOLDER, SORT_N };
 static const char *const sort_names[SORT_N] = {"name", "recent", "most played", "folder"};
@@ -287,26 +289,36 @@ static void state_save(void)
     esx_f_close(h);
 }
 
-/* Record a launch: last-launched is a running number, so no clock is needed. */
-static void note_launch(const struct entry *e)
+/* The record for a game, made if it has none. When the table is full the one launched longest ago
+ * goes, but never a favourite. */
+static struct rec *rec_for(const struct entry *e)
 {
     char key[KEY_MAX];
     struct rec *r;
     uint8_t i;
     entry_key(e, key);
     r = find_rec(key);
-    if (!r) {
-        if (st.n < MAX_STATE)
-            r = &st.recs[st.n++];
-        else { /* full: drop the one launched longest ago */
-            r = &st.recs[0];
-            for (i = 1; i < st.n; i++)
-                if (st.recs[i].last < r->last)
-                    r = &st.recs[i];
-        }
-        strcpy(r->key, key);
-        r->count = 0;
+    if (r)
+        return r;
+    if (st.n < MAX_STATE)
+        r = &st.recs[st.n++];
+    else {
+        r = 0;
+        for (i = 0; i < st.n; i++)
+            if (!st.recs[i].fav && (!r || st.recs[i].last < r->last))
+                r = &st.recs[i];
+        if (!r)
+            r = &st.recs[0]; /* all favourites: the table is full of them, so lose the first */
     }
+    memset(r, 0, sizeof *r);
+    strcpy(r->key, key);
+    return r;
+}
+
+/* Record a launch: last-launched is a running number, so no clock is needed. */
+static void note_launch(const struct entry *e)
+{
+    struct rec *r = rec_for(e);
     r->last = ++st.seq;
     r->count++;
     state_save();
@@ -322,6 +334,7 @@ static void attach_state(void)
         r = find_rec(key);
         e_last[i] = r ? r->last : 0;
         e_count[i] = r ? r->count : 0;
+        e_fav[i] = r ? r->fav : 0;
     }
 }
 
@@ -359,6 +372,8 @@ static int8_t cmp_entries(uint8_t a, uint8_t b)
     const struct entry *x = &cur.entries[a], *y = &cur.entries[b];
     int8_t r = 0;
     int c;
+    if (e_fav[a] != e_fav[b]) /* favourites are pinned to the top, whatever the order */
+        return e_fav[a] ? -1 : 1;
     switch (sort_mode) {
     case SORT_RECENT: /* newest first */
         r = e_last[a] == e_last[b] ? 0 : e_last[a] > e_last[b] ? -1 : 1;
@@ -480,6 +495,22 @@ static void art_attach(void)
 static uint16_t scroll_px, scroll_to;
 static uint8_t drawn[4]; /* which grid row each ring slot holds; 0xff = none */
 
+/* A favourite wears a small star badge in the top right of its picture. The picture is drawn over
+ * the badge's place, so this is called after the picture, whichever way it got there. */
+#define BADGE_W 12
+#define BADGE_H 10
+static void draw_badge(uint8_t i)
+{
+    uint8_t slot = (i / GRID_COLS) & 3;
+    uint16_t x = (i % GRID_COLS) * CELL_W + 4 + ART_W - BADGE_W;
+    uint8_t col = x / 4 + 1; /* text cell inside the badge */
+    tm_clear_rect(col, slot * 8 + 1, 2, 1);
+    if (!e_fav[view[i]])
+        return;
+    l2_rect(x, slot * CELL_H + 8, BADGE_W, BADGE_H, C_BG);
+    tm_text(col, slot * 8 + 1, "*", T_HILITE, 1);
+}
+
 static const uint8_t tints[8] = {0x90, 0x34, 0x2a, 0xb4, 0x6e, 0x92, 0x1b, 0x8d}; /* for tiles without a picture */
 
 /* A tile: panel, picture area, two lines of title. `fresh` paints the picture area (a tint; the real
@@ -498,6 +529,7 @@ static void draw_tile(uint8_t i, uint8_t fresh)
         l2_rect(x + 2, y + 2, CELL_W - 4, CELL_H - 4, pc);
         l2_rect(x + 4, y + 4, ART_W, ART_H, tints[h & 7]);
         art_done[view[i]] = 0;
+        draw_badge(i);
     } else {
         l2_rect(x + 2, y + 2, CELL_W - 4, 2, pc);          /* the panel round the picture */
         l2_rect(x + 2, y + 4, 2, ART_H, pc);
@@ -560,6 +592,7 @@ static void art_pump(void)
                 esx_f_seek(art_fh, art_data_off + (uint32_t)art_rec[e] * ART_BYTES, ESX_SEEK_SET);
                 esx_f_read(art_fh, ART_THUMB, ART_BYTES);
                 l2_blit_cols((i % GRID_COLS) * CELL_W + 4, (r & 3) * CELL_H + 4, ART_W, ART_H, ART_THUMB);
+                draw_badge(i);
                 art_done[e] = 1;
                 return;
             }
@@ -596,7 +629,7 @@ static void draw_bars(void)
     if (sort_rev)
         strcat(buf, " (reversed)");
     tm_text(14, 0, buf, T_BAR, 30);
-    tm_text(54, 0, "TRUE/INV VIDEO: sort", T_DIM, 22);
+    tm_text(52, 0, "TRUE/INV: sort  EXTEND: fav", T_DIM, 27);
     /* second line: the filter being typed, and how many it leaves */
     strcpy(buf, "find: ");
     strcat(buf, filter);
@@ -617,6 +650,8 @@ static void draw_bars(void)
         const struct entry *e = &cur.entries[view[selected]];
         tm_text(2, 2, e->title, T_WHITE, 76);
         tm_text(2, 3, cur.dirs[e->dir][0] ? cur.dirs[e->dir] : ".", T_BAR, 60);
+        if (e_fav[view[selected]])
+            tm_text(66, 3, "* favourite", T_HILITE, 11);
     } else
         tm_text(2, 2, !cur.count ? (scanning ? "Looking..." : "No .nex files found") : "No matches", T_WHITE, 40);
     tm_target(0);
@@ -755,6 +790,22 @@ static void launch(void)
     art_open(); /* it was closed for the handover */
 }
 
+/* EXTEND: toggle the selected game as a favourite. It moves to (or from) the pinned block at the top;
+ * the selection goes with it. Saved at once, since a favourite should not depend on launching. */
+static void toggle_favourite(void)
+{
+    uint8_t e = selected_entry();
+    struct rec *r;
+    if (e == 0xff)
+        return;
+    r = rec_for(&cur.entries[e]);
+    r->fav ^= 1;
+    e_fav[e] = r->fav;
+    state_save();
+    rebuild_view(e);
+    draw_all();
+}
+
 /* Re-filter or re-sort, keeping the same game selected where it survives. */
 static void refresh_view(void)
 {
@@ -808,6 +859,8 @@ void main(void)
             sort_mode = (sort_mode + 1) % SORT_N;
             refresh_view();
         }
+        if (pressed & K_EXTEND)
+            toggle_favourite();
         if (pressed & K_INV_VIDEO) { /* reverse it */
             sort_rev ^= 1;
             refresh_view();

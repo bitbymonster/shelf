@@ -1,0 +1,69 @@
+on frame when FRAME == 750 do
+    press "ext:right"
+end
+on frame when FRAME == 754 do
+    release "ext:right"
+end
+on frame when FRAME == 762 do
+    press "ext:right"
+end
+on frame when FRAME == 766 do
+    release "ext:right"
+end
+on frame when FRAME == 774 do
+    press "ext:right"
+end
+on frame when FRAME == 778 do
+    release "ext:right"
+end
+on frame when FRAME == 786 do
+    press "ext:extend"
+end
+on frame when FRAME == 790 do
+    release "ext:extend"
+end
+on frame when FRAME == 828 do
+    screenshot "build/fav1.png"
+end
+on frame when FRAME == 838 do
+    press "ext:down"
+end
+on frame when FRAME == 842 do
+    release "ext:down"
+end
+on frame when FRAME == 850 do
+    press "ext:down"
+end
+on frame when FRAME == 854 do
+    release "ext:down"
+end
+on frame when FRAME == 862 do
+    press "ext:extend"
+end
+on frame when FRAME == 866 do
+    release "ext:extend"
+end
+on frame when FRAME == 914 do
+    screenshot "build/fav2.png"
+end
+on frame when FRAME == 924 do
+    press "ext:truevideo"
+end
+on frame when FRAME == 928 do
+    release "ext:truevideo"
+end
+on frame when FRAME == 976 do
+    screenshot "build/fav3.png"
+end
+on frame when FRAME == 986 do
+    press "ext:extend"
+end
+on frame when FRAME == 990 do
+    release "ext:extend"
+end
+on frame when FRAME == 1038 do
+    screenshot "build/fav4.png"
+end
+on frame when FRAME == 1048 do
+    exit 0
+end

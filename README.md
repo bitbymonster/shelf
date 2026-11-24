@@ -24,6 +24,7 @@ Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `
 | letters, digits, space | build the filter; each space-separated word must appear in the title as a subsequence ("mnr" finds "Manic Miner") |
 | DELETE | remove the last filter character |
 | BREAK | clear the filter, or with none rescan the folders |
+| EXTEND | toggle the selected game as a favourite: favourites are pinned to the top (star badge), then the sort order applies |
 | TRUE VIDEO | next sort order: name, recent, most played, folder |
 | INV VIDEO | reverse the sort order |
 | ENTER | launch (records last-launched and launch count in `shelf.dat` first) |
