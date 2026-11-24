@@ -28,7 +28,7 @@ Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `
 | INV VIDEO | reverse the sort order |
 | ENTER | launch (records last-launched and launch count in `shelf.dat` first) |
 
-GRAPH is still free (grouping, favourites). EDIT is kept for customising an entry: panel colour, a full display name when the file name is abbreviated.
+The selected tile has a sliding, pulsing frame made of sprites. GRAPH is still free (grouping, favourites). EDIT is kept for customising an entry: panel colour, a full display name when the file name is abbreviated.
 
 ## Thumbnails
 

@@ -263,3 +263,25 @@ selection frame and effects).
 - Not done: building the atlas on the Next from the files themselves (reading 128 rows of a Layer 2
   screen per game is the cost), other screen types (HiRes, HiColour, 320x256, V1.3 files), a RAM cache,
   and EDIT for per-entry customisation (panel colour, display name) - left free on purpose.
+
+## 13. Selection frame on sprites (round 8)
+
+- **Eight sprites, slots 0-7**, round the selected 80x64 cell: two 4x-wide bars along the top, two
+  along the bottom (Y-mirrored), two 2x-tall bars down each side (X-mirrored on the right). Two small
+  patterns do it all: pattern 1 is 16x16 with its top 3 rows set, pattern 2 its left 3 columns, the
+  rest the transparent index 0xE3. Stretching them keeps the bars 3 pixels thick.
+- **In front of / behind what.** Slots 8-13 are the header and footer bars, and a higher slot is in
+  front, so a tile that is scrolling under a bar gets covered by the bar, frame and all. The tilemap
+  (USL) is in front of the sprites, so the frame never touches the text. Above the screen (y < 0) a
+  sprite cannot be placed, so the frame bars are hidden there.
+- **Position is in grid coordinates**, not screen: the screen line is `16 + gridY - scroll`, so the frame
+  moves with the grid during a scroll with no lag. Changing the selection eases the frame there
+  (a third of the remaining distance per frame, at least a pixel) - a slide for free.
+- **Pulse:** sprite palette entry 2 steps yellow-white-yellow every 4 frames. Frame timing for the
+  non-scrolling case comes from `video_tick()`, which notices the raster line wrapping.
+- **Gotcha, not understood:** driving `sprite()` from a loop over small const tables
+  (x/y offsets, pattern, attribute bytes per bar) drew garbage in z88dk sdcc (bars with the wrong
+  pattern and scale), although the same call with literal arguments worked. Unrolled to eight
+  explicit calls. If sprite code misbehaves again, suspect that first.
+- Another one: `for (uint8_t i = 0; i < 256; i++)` never ends. Pattern upload uses a 16-bit counter.
+- The panel highlight (blue margins and text strip) stays; the frame sits on the 2 px gutter.

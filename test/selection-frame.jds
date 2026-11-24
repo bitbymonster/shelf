@@ -1,0 +1,42 @@
+on frame when FRAME == 760 do
+    screenshot "build/fr1.png"
+end
+on frame when FRAME == 765 do
+    press "ext:right"
+end
+on frame when FRAME == 769 do
+    release "ext:right"
+end
+on frame when FRAME == 772 do
+    screenshot "build/fr2.png"
+end
+on frame when FRAME == 790 do
+    screenshot "build/fr3.png"
+end
+on frame when FRAME == 800 do
+    press "ext:down"
+end
+on frame when FRAME == 804 do
+    release "ext:down"
+end
+on frame when FRAME == 812 do
+    press "ext:down"
+end
+on frame when FRAME == 816 do
+    release "ext:down"
+end
+on frame when FRAME == 824 do
+    press "ext:down"
+end
+on frame when FRAME == 828 do
+    release "ext:down"
+end
+on frame when FRAME == 839 do
+    screenshot "build/fr4.png"
+end
+on frame when FRAME == 896 do
+    screenshot "build/fr5.png"
+end
+on frame when FRAME == 906 do
+    exit 0
+end

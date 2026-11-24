@@ -29,6 +29,13 @@ void video_done(void); /* put back what video_init changed; call before handing 
 /* Content scroll in pixels (the Copper applies it from line 16 down). Header and footer do not move. */
 void video_set_scroll(uint16_t s);
 void video_wait_frame(void);
+uint8_t video_tick(void); /* true once per video frame */
+
+/* The selection frame: a rectangle round the 80x64 cell whose top left is at (x,y) on screen, drawn
+ * with sprites (it hides itself where it would be above the screen). */
+void video_frame(int16_t x, int16_t y);
+void video_frame_hide(void);
+void video_frame_colour(uint8_t phase); /* pulses between yellow and white as phase counts up */
 
 /* Copy w columns of h bytes (column after column, as thumbnails are stored) to Layer 2 at (x,y). */
 void l2_blit_cols(uint16_t x, uint8_t y, uint8_t w, uint8_t h, const uint8_t *src);

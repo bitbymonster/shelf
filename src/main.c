@@ -473,6 +473,7 @@ static void art_attach(void)
 #define CELL_W 80
 #define CELL_H 64
 #define VIEW_H 192 /* lines between the header and the footer */
+#define GRID_TOP 16 /* screen line where the grid starts */
 #define TILE_CHARS 17 /* text columns inside a tile */
 #define SCROLL_STEP 8 /* pixels per frame */
 
@@ -631,6 +632,43 @@ static void scroll_target(void)
         scroll_to = (uint16_t)(row - GRID_ROWS + 1) * CELL_H;
 }
 
+/* The selection frame slides to the selected tile instead of jumping. Its position is kept in grid
+ * coordinates (so it scrolls with the grid, exactly) and eased towards the selected cell. */
+static int16_t frame_vx, frame_vy;
+static uint8_t frame_phase, frame_ticks;
+
+static void ease(int16_t *v, int16_t t)
+{
+    int16_t d = t - *v, s = d / 3;
+    if (d && !s)
+        s = d > 0 ? 1 : -1;
+    *v += s;
+}
+
+static void frame_place(void)
+{
+    if (view_count)
+        video_frame(frame_vx, GRID_TOP + frame_vy - (int16_t)scroll_px);
+    else
+        video_frame_hide();
+}
+
+static void frame_snap(void)
+{
+    frame_vx = (selected % GRID_COLS) * CELL_W;
+    frame_vy = (int16_t)(selected / GRID_COLS) * CELL_H;
+    frame_place();
+}
+
+static void frame_update(void)
+{
+    ease(&frame_vx, (selected % GRID_COLS) * CELL_W);
+    ease(&frame_vy, (int16_t)(selected / GRID_COLS) * CELL_H);
+    if (!(frame_ticks++ & 3))
+        video_frame_colour(frame_phase++);
+    frame_place();
+}
+
 static void draw_all(void)
 {
     memset(drawn, 0xff, sizeof drawn);
@@ -640,6 +678,7 @@ static void draw_all(void)
     ensure_rows();
     draw_bars();
     video_set_scroll(scroll_px);
+    frame_snap();
 }
 
 static void scroll_step(void)
@@ -651,6 +690,7 @@ static void scroll_step(void)
     ensure_rows();
     video_wait_frame();
     video_set_scroll(scroll_px);
+    frame_update();
 }
 
 static void move_sel(uint8_t to)
@@ -788,6 +828,8 @@ void main(void)
         }
         if (scroll_px != scroll_to)
             scroll_step();
+        else if (video_tick())
+            frame_update();
         art_pump();
         c = in_inkey(); /* typing: letters and digits build the filter, ENTER launches */
         if (c != last_c) {

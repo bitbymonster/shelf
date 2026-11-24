@@ -144,40 +144,121 @@ void video_wait_frame(void)
         ;
 }
 
-/* ---- sprites: just the bars, for now ---- */
-static void sprite(uint8_t n, uint16_t x, uint8_t y, uint8_t pattern)
+/* ---- sprites ----
+ * Slots 0-7: the selection frame. Slots 8-13: the header and footer bars. A higher slot is drawn in
+ * front, so the bars hide the frame when the selected tile has scrolled under them.
+ * Patterns (256 bytes, 16x16, 8 bits, sprite palette index; 0xE3 is transparent):
+ *   0 solid bar colour (index 1)     1 horizontal bar: top 3 rows, index 2     2 vertical bar: left 3 columns */
+#define PAT_SOLID 0
+#define PAT_HBAR 1
+#define PAT_VBAR 2
+#define SPR_FRAME 0
+#define SPR_BARS 8
+#define SPR_TRANSP 0xe3
+
+static void sprite(uint8_t n, uint16_t x, uint8_t y, uint8_t a2, uint8_t pattern, uint8_t a4)
 {
     ZXN_WRITE_REG(NR_SPR_SLOT, n);
     ZXN_WRITE_REG(NR_SPR_A0, (uint8_t)x);
     ZXN_WRITE_REG(NR_SPR_A1, y);
-    ZXN_WRITE_REG(NR_SPR_A2, (uint8_t)(x >> 8));
+    ZXN_WRITE_REG(NR_SPR_A2, a2 | (uint8_t)(x >> 8));
     ZXN_WRITE_REG(NR_SPR_A3, 0xc0 | pattern); /* visible, attribute 4 follows */
-    ZXN_WRITE_REG(NR_SPR_A4, 0x18);           /* 8-bit pattern, 8x wide, 1x tall */
+    ZXN_WRITE_REG(NR_SPR_A4, a4);
+}
+
+static void sprite_hide(uint8_t n)
+{
+    ZXN_WRITE_REG(NR_SPR_SLOT, n);
+    ZXN_WRITE_REG(NR_SPR_A3, 0); /* not visible */
+}
+
+static void pattern_upload(uint8_t n, const uint8_t *p)
+{
+    uint16_t k;
+    z80_outp(0x303b, n);
+    for (k = 0; k < 256; k++)
+        z80_outp(0x5b, p[k]);
 }
 
 static void sprites_init(void)
 {
-    static uint8_t solid[256];
-    uint8_t i;
-    memset(solid, 1, sizeof solid); /* palette index 1 everywhere */
-    z80_outp(0x303b, 0);            /* pattern 0 */
-    {
-        uint16_t k;
-        for (k = 0; k < 256; k++)
-            z80_outp(0x5b, solid[k]);
-    }
+    static uint8_t pat[256];
+    uint8_t i, x, y;
+    memset(pat, 1, sizeof pat);
+    pattern_upload(PAT_SOLID, pat);
+    for (y = 0; y < 16; y++)
+        for (x = 0; x < 16; x++)
+            pat[y * 16 + x] = y < 3 ? 2 : SPR_TRANSP;
+    pattern_upload(PAT_HBAR, pat);
+    for (y = 0; y < 16; y++)
+        for (x = 0; x < 16; x++)
+            pat[y * 16 + x] = x < 3 ? 2 : SPR_TRANSP;
+    pattern_upload(PAT_VBAR, pat);
     ZXN_WRITE_REG(NR_PAL_CTRL, 0x20); /* sprites, first palette */
     ZXN_WRITE_REG(NR_PAL_INDEX, 1);
-    ZXN_WRITE_REG(0x41, 0x0d);         /* the bar colour */
+    ZXN_WRITE_REG(0x41, 0x0d);         /* 1: the bar colour */
+    ZXN_WRITE_REG(0x41, 0xfc);         /* 2: the frame colour, which video_frame_colour() pulses */
     for (i = 0; i < 3; i++) {
-        sprite(i, i * 128, 0, 0);            /* header: 3 x 128 px */
-        sprite(3 + i, i * 128, FOOTER_Y, 0); /* footer */
+        sprite(SPR_BARS + i, i * 128, 0, 0, PAT_SOLID, 0x18);            /* header: 3 x 128 px (8x wide) */
+        sprite(SPR_BARS + 3 + i, i * 128, FOOTER_Y, 0, PAT_SOLID, 0x18); /* footer */
     }
+    for (i = 0; i < 8; i++)
+        sprite_hide(SPR_FRAME + i);
     ZXN_WRITE_REG(NR_CLIP_CTRL, 0x02);
     ZXN_WRITE_REG(NR_CLIP_SPR, 0);
     ZXN_WRITE_REG(NR_CLIP_SPR, 159);
     ZXN_WRITE_REG(NR_CLIP_SPR, 0);
     ZXN_WRITE_REG(NR_CLIP_SPR, (uint8_t)(SCR_H - 1));
+}
+
+/* The selection frame is eight stretched sprites round an 80x64 cell with its top left at (x, y) on
+ * screen: two 64-wide bars (4x wide) along the top and the bottom, and two 32-tall bars (2x tall)
+ * down each side, each pair overlapping in the middle. Every bar is 3 pixels thick. */
+static void fbar(uint8_t n, int16_t x, int16_t y, uint8_t a2, uint8_t pattern, uint8_t a4)
+{
+    if (y < 0 || y > SCR_H - 1)
+        sprite_hide(SPR_FRAME + n);
+    else
+        sprite(SPR_FRAME + n, (uint16_t)x, (uint8_t)y, a2, pattern, a4);
+}
+
+void video_frame(int16_t x, int16_t y)
+{
+    /* top, bottom (mirrored so the thick edge is at the bottom): 4x wide, overlapping in the middle */
+    fbar(0, x, y, 0x00, PAT_HBAR, 0x10);
+    fbar(1, x + 16, y, 0x00, PAT_HBAR, 0x10);
+    fbar(2, x, y + 48, 0x04, PAT_HBAR, 0x10);
+    fbar(3, x + 16, y + 48, 0x04, PAT_HBAR, 0x10);
+    /* left, right (X mirrored): 2x tall */
+    fbar(4, x, y, 0x00, PAT_VBAR, 0x02);
+    fbar(5, x, y + 32, 0x00, PAT_VBAR, 0x02);
+    fbar(6, x + 64, y, 0x08, PAT_VBAR, 0x02);
+    fbar(7, x + 64, y + 32, 0x08, PAT_VBAR, 0x02);
+}
+
+void video_frame_hide(void)
+{
+    uint8_t i;
+    for (i = 0; i < 8; i++)
+        sprite_hide(SPR_FRAME + i);
+}
+
+void video_frame_colour(uint8_t phase)
+{
+    static const uint8_t ramp[6] = {0xfc, 0xfd, 0xfe, 0xff, 0xfe, 0xfd}; /* yellow to white and back */
+    ZXN_WRITE_REG(NR_PAL_CTRL, 0x20);
+    ZXN_WRITE_REG(NR_PAL_INDEX, 2);
+    ZXN_WRITE_REG(0x41, ramp[phase % 6]);
+}
+
+/* True once per video frame (when the raster line has wrapped since the last call). */
+uint8_t video_tick(void)
+{
+    static uint16_t last;
+    uint16_t line = raster_line();
+    uint8_t new_frame = line < last;
+    last = line;
+    return new_frame;
 }
 
 void video_init(void)
