@@ -1,0 +1,27 @@
+on frame when FRAME == 745 do
+    press "B"
+end
+on frame when FRAME == 749 do
+    release "B"
+end
+on frame when FRAME == 755 do
+    press "O"
+end
+on frame when FRAME == 759 do
+    release "O"
+end
+on frame when FRAME == 765 do
+    press "R"
+end
+on frame when FRAME == 769 do
+    release "R"
+end
+on frame when FRAME == 785 do
+    press "ENTER"
+end
+on frame when FRAME == 789 do
+    release "ENTER"
+end
+on frame when FRAME == 835 do
+    exit 0
+end

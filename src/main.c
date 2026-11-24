@@ -14,6 +14,7 @@
 #include <input.h>
 #include <intrinsic.h>
 #include <stdio.h>
+#include <ctype.h>
 #include <string.h>
 #include "video.h"
 
@@ -209,6 +210,204 @@ static uint8_t still_there(const struct entry *e)
     return !esx_f_stat(path, &st);
 }
 
+/* ---- launch history ----
+ * shelf.dat: per-game last-launched and launch count (NEX programs don't return, so there is no
+ * play time), plus the sort order. Separate from shelf.idx so a rescan never touches it; written
+ * just before a launch, which is when it changes. Keyed by "folder/FILE.NEX" in 8.3 form. */
+#define MAX_STATE 64
+#define KEY_MAX 64
+struct rec {
+    char key[KEY_MAX];
+    uint16_t last; /* launch sequence number; 0 = never */
+    uint16_t count;
+};
+struct state {
+    char magic[4]; /* "SHLD" */
+    uint16_t seq;
+    uint8_t n, sort, rev, pad;
+    struct rec recs[MAX_STATE];
+};
+static struct state st;
+static uint16_t e_last[MAX_ENTRIES], e_count[MAX_ENTRIES]; /* st, looked up for each entry of cur */
+
+enum { SORT_NAME, SORT_RECENT, SORT_PLAYED, SORT_FOLDER, SORT_N };
+static const char *const sort_names[SORT_N] = {"name", "recent", "most played", "folder"};
+static uint8_t sort_mode, sort_rev;
+
+static void entry_key(const struct entry *e, char *out)
+{
+    out[0] = 0;
+    if (e->dir) {
+        strcpy(out, cur.dirs[e->dir]);
+        strcat(out, "/");
+    }
+    strcat(out, e->file);
+}
+
+static struct rec *find_rec(const char *key)
+{
+    uint8_t i;
+    for (i = 0; i < st.n; i++)
+        if (!strcmp(st.recs[i].key, key))
+            return &st.recs[i];
+    return 0;
+}
+
+static void state_load(void)
+{
+    uint8_t h = esx_f_open("shelf.dat", ESX_MODE_R | ESX_MODE_OPEN_EXIST);
+    uint16_t n = 0;
+    if (h != 0xff) {
+        n = esx_f_read(h, &st, sizeof st);
+        esx_f_close(h);
+    }
+    if (n != sizeof st || memcmp(st.magic, "SHLD", 4) || st.n > MAX_STATE) {
+        memset(&st, 0, sizeof st);
+        return;
+    }
+    if (st.sort < SORT_N) {
+        sort_mode = st.sort;
+        sort_rev = st.rev & 1;
+    }
+}
+
+static void state_save(void)
+{
+    uint8_t h;
+    memcpy(st.magic, "SHLD", 4);
+    st.sort = sort_mode;
+    st.rev = sort_rev;
+    go_home();
+    h = esx_f_open("shelf.dat", ESX_MODE_W | ESX_MODE_OPEN_CREAT_TRUNC);
+    if (h == 0xff)
+        return;
+    esx_f_write(h, &st, sizeof st);
+    esx_f_close(h);
+}
+
+/* Record a launch: last-launched is a running number, so no clock is needed. */
+static void note_launch(const struct entry *e)
+{
+    char key[KEY_MAX];
+    struct rec *r;
+    uint8_t i;
+    entry_key(e, key);
+    r = find_rec(key);
+    if (!r) {
+        if (st.n < MAX_STATE)
+            r = &st.recs[st.n++];
+        else { /* full: drop the one launched longest ago */
+            r = &st.recs[0];
+            for (i = 1; i < st.n; i++)
+                if (st.recs[i].last < r->last)
+                    r = &st.recs[i];
+        }
+        strcpy(r->key, key);
+        r->count = 0;
+    }
+    r->last = ++st.seq;
+    r->count++;
+    state_save();
+}
+
+static void attach_state(void)
+{
+    char key[KEY_MAX];
+    struct rec *r;
+    uint8_t i;
+    for (i = 0; i < cur.count; i++) {
+        entry_key(&cur.entries[i], key);
+        r = find_rec(key);
+        e_last[i] = r ? r->last : 0;
+        e_count[i] = r ? r->count : 0;
+    }
+}
+
+/* ---- the view: which entries show, in which order ----
+ * view[] holds indices into cur.entries[]. Typing builds `filter`; every space-separated word of it
+ * must appear in the title as a subsequence (so "mnr" finds "Manic Miner"), in any case. */
+#define FILTER_MAX 24
+static uint8_t view[MAX_ENTRIES], view_count;
+static char filter[FILTER_MAX + 1];
+static uint8_t flen;
+
+static uint8_t matches(const char *title)
+{
+    const char *f = filter, *t;
+    while (*f) {
+        if (*f == ' ') {
+            f++;
+            continue;
+        }
+        t = title;
+        while (*f && *f != ' ') {
+            while (*t && tolower(*t) != tolower(*f))
+                t++;
+            if (!*t)
+                return 0;
+            t++;
+            f++;
+        }
+    }
+    return 1;
+}
+
+static int8_t cmp_entries(uint8_t a, uint8_t b)
+{
+    const struct entry *x = &cur.entries[a], *y = &cur.entries[b];
+    int8_t r = 0;
+    int c;
+    switch (sort_mode) {
+    case SORT_RECENT: /* newest first */
+        r = e_last[a] == e_last[b] ? 0 : e_last[a] > e_last[b] ? -1 : 1;
+        break;
+    case SORT_PLAYED: /* most first */
+        r = e_count[a] == e_count[b] ? 0 : e_count[a] > e_count[b] ? -1 : 1;
+        break;
+    case SORT_FOLDER:
+        c = strcasecmp(cur.dirs[x->dir], cur.dirs[y->dir]);
+        r = c < 0 ? -1 : c > 0;
+        break;
+    }
+    if (sort_rev)
+        r = -r;
+    if (!r) { /* ties, and the whole of "name", by title, always A-Z */
+        c = strcasecmp(x->title, y->title);
+        r = c < 0 ? -1 : c > 0;
+        if (sort_mode == SORT_NAME && sort_rev)
+            r = -r;
+    }
+    return r;
+}
+
+/* Rebuild view[] from the filter and sort order; the entry `keep` stays selected if it is still shown. */
+static uint8_t selected; /* position in view[] */
+static void rebuild_view(uint8_t keep)
+{
+    uint8_t i, j, v;
+    view_count = 0;
+    for (i = 0; i < cur.count; i++)
+        if (!flen || matches(cur.entries[i].title))
+            view[view_count++] = i;
+    for (i = 1; i < view_count; i++) { /* insertion sort: stable, and 64 items is nothing */
+        v = view[i];
+        for (j = i; j > 0 && cmp_entries(view[j - 1], v) > 0; j--)
+            view[j] = view[j - 1];
+        view[j] = v;
+    }
+    selected = 0;
+    for (i = 0; keep != 0xff && i < view_count; i++)
+        if (view[i] == keep) {
+            selected = i;
+            break;
+        }
+}
+
+static uint8_t selected_entry(void)
+{
+    return view_count ? view[selected] : 0xff;
+}
+
 /* ---- screen ----
  * A grid of tiles, GRID_COLS across, scrolling smoothly under a fixed header and footer (see video.c).
  * The grid lives in a 256-line ring: grid row r is drawn at ring lines (r % 4) * 64, which is both
@@ -223,13 +422,12 @@ static uint8_t still_there(const struct entry *e)
 #define TILE_CHARS 17 /* text columns inside a tile */
 #define SCROLL_STEP 8 /* pixels per frame */
 
-static uint8_t selected;
 static uint16_t scroll_px, scroll_to;
 static uint8_t drawn[4]; /* which grid row each ring slot holds; 0xff = none */
 
 static void draw_tile(uint8_t i)
 {
-    const struct entry *e = &cur.entries[i];
+    const struct entry *e = &cur.entries[view[i]];
     uint8_t row = i / GRID_COLS, slot = row & 3, sel = i == selected;
     uint16_t x = (i % GRID_COLS) * CELL_W;
     uint8_t y = slot * CELL_H, h = 0, n, c, tcol, trow, brk;
@@ -264,7 +462,7 @@ static void draw_row(uint8_t r)
     uint8_t slot = r & 3, i;
     l2_rect(0, slot * CELL_H, SCR_W, CELL_H, C_BG);
     tm_clear_rect(0, slot * 8, TM_COLS, 8);
-    for (i = r * GRID_COLS; i < r * GRID_COLS + GRID_COLS && i < cur.count; i++)
+    for (i = r * GRID_COLS; i < r * GRID_COLS + GRID_COLS && i < view_count; i++)
         draw_tile(i);
     drawn[slot] = r;
 }
@@ -286,28 +484,50 @@ static void redraw_tile(uint8_t i)
 
 /* Header and footer text. The tilemap's rows 0-1 and 2-3 are never used by the grid (its text is in
  * rows 5-6 of each 8-row cell), and the Copper shows them at the top and bottom of the screen. */
+static char *put_num(char *p, uint8_t n)
+{
+    if (n >= 100)
+        *p++ = '0' + n / 100;
+    if (n >= 10)
+        *p++ = '0' + n / 10 % 10;
+    *p++ = '0' + n % 10;
+    return p;
+}
+
 static void draw_bars(void)
 {
-    char num[10];
-    uint8_t i = cur.count;
+    char buf[40], *p;
     tm_target(1);
     tm_clear_rect(0, 0, TM_COLS, 4);
     tm_text(2, 0, "SHELF", T_HILITE, 5);
-    tm_text(20, 0, "sort: name", T_BAR, 10); /* placeholders until sorting and filtering exist */
-    tm_text(40, 0, "filter: -", T_BAR, 9);
-    num[0] = i >= 100 ? '0' + i / 100 : ' ';
-    num[1] = i >= 10 ? '0' + (i / 10) % 10 : ' ';
-    num[2] = '0' + i % 10;
-    strcpy(num + 3, i == 1 ? " item" : " items");
-    tm_text(2, 1, num, T_BAR, 9);
+    strcpy(buf, "sort: ");
+    strcat(buf, sort_names[sort_mode]);
+    if (sort_rev)
+        strcat(buf, " (reversed)");
+    tm_text(14, 0, buf, T_BAR, 30);
+    tm_text(54, 0, "TRUE/INV VIDEO: sort", T_DIM, 22);
+    /* second line: the filter being typed, and how many it leaves */
+    strcpy(buf, "find: ");
+    strcat(buf, filter);
+    strcat(buf, "_");
+    tm_text(2, 1, buf, T_WHITE, 34);
+    p = buf;
+    if (flen) {
+        p = put_num(p, view_count);
+        strcpy(p, " of ");
+        p += 4;
+    }
+    p = put_num(p, cur.count);
+    strcpy(p, " items");
+    tm_text(44, 1, buf, T_BAR, 18);
     if (scanning)
-        tm_text(14, 1, "scanning...", T_BAR, 11);
-    if (cur.count) {
-        const struct entry *e = &cur.entries[selected];
+        tm_text(64, 1, "scanning...", T_BAR, 11);
+    if (view_count) {
+        const struct entry *e = &cur.entries[view[selected]];
         tm_text(2, 2, e->title, T_WHITE, 76);
         tm_text(2, 3, cur.dirs[e->dir][0] ? cur.dirs[e->dir] : ".", T_BAR, 60);
     } else
-        tm_text(2, 2, scanning ? "Looking..." : "No .nex files found", T_WHITE, 40);
+        tm_text(2, 2, !cur.count ? (scanning ? "Looking..." : "No .nex files found") : "No matches", T_WHITE, 40);
     tm_target(0);
 }
 
@@ -356,40 +576,37 @@ static void move_sel(uint8_t to)
 /* The rescan has finished: swap it in if it differs from the cache, keeping the same item selected. */
 static void finish_scan(void)
 {
-    uint8_t sel = selected;
-    if (memcmp(&cur, &nxt, sizeof cur)) {
-        static char title[LFN_SHOW + 1];
-        static char file[13];
-        static char dir[SHORT_PATH_MAX];
-        uint8_t i, had = sel < cur.count;
-        if (had) {
-            strcpy(title, cur.entries[sel].title);
-            strcpy(file, cur.entries[sel].file);
-            strcpy(dir, cur.dirs[cur.entries[sel].dir]);
-        }
-        memcpy(&cur, &nxt, sizeof cur);
-        sel = 0;
-        for (i = 0; had && i < cur.count; i++)
-            if (!strcmp(cur.entries[i].file, file) && !strcmp(cur.dirs[cur.entries[i].dir], dir)) {
-                sel = i;
-                break;
-            }
-        idx_save();
+    static char file[13];
+    static char dir[SHORT_PATH_MAX];
+    uint8_t i, keep = 0xff, had = view_count != 0;
+    if (!memcmp(&cur, &nxt, sizeof cur))
+        return;
+    if (had) {
+        const struct entry *e = &cur.entries[view[selected]];
+        strcpy(file, e->file);
+        strcpy(dir, cur.dirs[e->dir]);
     }
-    selected = sel;
+    memcpy(&cur, &nxt, sizeof cur);
+    for (i = 0; had && i < cur.count; i++)
+        if (!strcmp(cur.entries[i].file, file) && !strcmp(cur.dirs[cur.entries[i].dir], dir)) {
+            keep = i;
+            break;
+        }
+    idx_save();
+    attach_state();
+    rebuild_view(keep);
 }
 
 static void launch(void)
 {
-    uint8_t sel = selected;
     static char cmd[13 + 4 + 1];
-    struct entry *e = &cur.entries[sel];
+    struct entry *e = &cur.entries[view[selected]];
     /* The cache can be out of date: make sure it is really there. If not, rescan instead. */
     if (!still_there(e)) {
         scan_begin();
         return;
     }
-    /* A real launcher saves its state (last-launched, launch count) HERE, first. */
+    note_launch(e); /* last-launched and count are saved before handing over: NEX does not come back */
     video_done();
     keys_give_back();
     intrinsic_ei();
@@ -404,11 +621,22 @@ static void launch(void)
     keys_take_over();
 }
 
+/* Re-filter or re-sort, keeping the same game selected where it survives. */
+static void refresh_view(void)
+{
+    rebuild_view(selected_entry());
+    draw_all();
+}
+
 void main(void)
 {
-    uint16_t k, last = 0xffff;
+    uint16_t k, last = 0, pressed;
+    uint8_t c, last_c = 0;
     esx_f_getcwd(home);
     idx_load();   /* the last known list, drawn at once... */
+    state_load();
+    attach_state();
+    rebuild_view(0xff);
     scan_begin(); /* ...while the real directory is read behind it */
     /* Shelf polls; with the ROM's interrupt running, a key press makes it scan the keyboard and
      * write to system variables as if BASIC were running (and in JNext ends up at the BASIC
@@ -426,33 +654,63 @@ void main(void)
             }
         }
         k = ext_keys();
-        if (k != last) { /* act on a key going down, not on it being held */
-            last = k;
-            if ((k & K_UP) && selected >= GRID_COLS)
-                move_sel(selected - GRID_COLS);
-            else if ((k & K_DOWN) && selected + GRID_COLS < cur.count)
+        pressed = k & ~last; /* act on a key going down, not on it being held */
+        last = k;
+        if ((pressed & K_UP) && selected >= GRID_COLS)
+            move_sel(selected - GRID_COLS);
+        if (pressed & K_DOWN) {
+            if (selected + GRID_COLS < view_count)
                 move_sel(selected + GRID_COLS);
-            else if ((k & K_DOWN) && selected / GRID_COLS < (cur.count - 1) / GRID_COLS)
-                move_sel(cur.count - 1); /* short last row */
-            else if ((k & K_LEFT) && selected > 0)
-                move_sel(selected - 1);
-            else if ((k & K_RIGHT) && selected + 1 < cur.count)
-                move_sel(selected + 1);
-            else if ((k & K_BREAK) && !scanning) { /* force a rescan */
+            else if (view_count && selected / GRID_COLS < (view_count - 1) / GRID_COLS)
+                move_sel(view_count - 1); /* short last row */
+        }
+        if ((pressed & K_LEFT) && selected > 0)
+            move_sel(selected - 1);
+        if ((pressed & K_RIGHT) && selected + 1 < view_count)
+            move_sel(selected + 1);
+        if (pressed & K_TRUE_VIDEO) { /* next sort order */
+            sort_mode = (sort_mode + 1) % SORT_N;
+            refresh_view();
+        }
+        if (pressed & K_INV_VIDEO) { /* reverse it */
+            sort_rev ^= 1;
+            refresh_view();
+        }
+        if (pressed & K_DELETE && flen) {
+            filter[--flen] = 0;
+            refresh_view();
+        }
+        if (pressed & K_BREAK) {
+            if (flen) { /* clear the filter... */
+                flen = 0;
+                filter[0] = 0;
+                refresh_view();
+            } else if (!scanning) { /* ...or, with none, rescan the folders */
                 scan_begin();
                 draw_bars();
             }
         }
         if (scroll_px != scroll_to)
             scroll_step();
-        if (cur.count && in_inkey() == 13) {
-            launch();
-            draw_all();
-            if (!scanning)
-            {
-                tm_target(1);
-                tm_text(2, 3, "launch failed", T_HILITE, 13);
-                tm_target(0);
+        c = in_inkey(); /* typing: letters and digits build the filter, ENTER launches */
+        if (c != last_c) {
+            last_c = c;
+            if (c == 13 && view_count) {
+                launch();
+                draw_all();
+                if (!scanning) {
+                    tm_target(1);
+                    tm_text(2, 3, "launch failed", T_HILITE, 13);
+                    tm_target(0);
+                }
+            } else if (c > ' ' && c < 127 && flen < FILTER_MAX) {
+                filter[flen++] = c;
+                filter[flen] = 0;
+                refresh_view();
+            } else if (c == ' ' && flen && filter[flen - 1] != ' ' && flen < FILTER_MAX) {
+                filter[flen++] = ' ';
+                filter[flen] = 0;
+                draw_bars();
             }
         }
     }

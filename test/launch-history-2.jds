@@ -1,0 +1,12 @@
+on frame when FRAME == 745 do
+    press "ext:truevideo"
+end
+on frame when FRAME == 749 do
+    release "ext:truevideo"
+end
+on frame when FRAME == 780 do
+    screenshot "build/h2.png"
+end
+on frame when FRAME == 790 do
+    exit 0
+end

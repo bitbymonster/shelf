@@ -219,3 +219,19 @@ one-line tear at lines 16 or 208, move the WAITs to the end of the line before (
 **Blitter.** The newest core has one; no documentation here yet. Drawing panels is not slow so far
 (a row is ~600 small memsets at 28 MHz); revisit when real thumbnails (68x34 blits per tile) are drawn.
 Sprite selection frame: later, sprites are free except for the six bar sprites.
+
+## 11. Filtering, sorting, launch history (round 6)
+
+- **View layer:** `view[]` is a list of indices into the scanned entries; filter and sort only rebuild it,
+  and the grid draws `view[]`. The selected game is kept across a refilter, resort or rescan.
+- **Filter:** typed characters come from `in_inkey()` (letters are free because the cursors and DELETE
+  are read from NR $B0/$B1 with NR $68 bit 4 set). Each space-separated word must be a case-insensitive
+  subsequence of the title. No ranking yet; the order is the sort order.
+- **Sorts:** name, recent (newest first), most played, folder; INV VIDEO reverses. Ties go by name.
+- **History:** `shelf.dat` (4.3 KB: sequence number, sort order, 64 records of "folder/FILE.NEX",
+  last, count), written just before handover. "Last launched" is a running sequence number, so no RTC
+  is needed. Full table drops the longest-ago record.
+- Tested in JNext: filter "gm 5" shows one game; TRUE VIDEO cycles the sort; BREAK clears; INV VIDEO
+  reverses; launching BORDER writes shelf.dat and a later run sorts it first under "recent".
+- Not done: grouping, favourites (GRAPH, EDIT), result ranking, edge-triggered key repeat (a held
+  letter types once), and the 64-entry limit.

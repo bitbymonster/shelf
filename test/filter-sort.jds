@@ -1,0 +1,57 @@
+on frame when FRAME == 740 do
+    screenshot "build/f0.png"
+end
+on frame when FRAME == 745 do
+    press "G"
+end
+on frame when FRAME == 749 do
+    release "G"
+end
+on frame when FRAME == 755 do
+    press "M"
+end
+on frame when FRAME == 759 do
+    release "M"
+end
+on frame when FRAME == 765 do
+    press "SPACE"
+end
+on frame when FRAME == 769 do
+    release "SPACE"
+end
+on frame when FRAME == 775 do
+    press "5"
+end
+on frame when FRAME == 779 do
+    release "5"
+end
+on frame when FRAME == 795 do
+    screenshot "build/f1.png"
+end
+on frame when FRAME == 800 do
+    press "ext:truevideo"
+end
+on frame when FRAME == 804 do
+    release "ext:truevideo"
+end
+on frame when FRAME == 815 do
+    screenshot "build/f2.png"
+end
+on frame when FRAME == 820 do
+    press "ext:break"
+end
+on frame when FRAME == 824 do
+    release "ext:break"
+end
+on frame when FRAME == 835 do
+    press "ext:invvideo"
+end
+on frame when FRAME == 839 do
+    release "ext:invvideo"
+end
+on frame when FRAME == 855 do
+    screenshot "build/f3.png"
+end
+on frame when FRAME == 865 do
+    exit 0
+end
