@@ -118,3 +118,34 @@ and not checked against the real `.run`.**
 - **Testing in JNext:** `test/nav.jds` drives it with `press "ext:down"`; scripts need ~700
   frames before the NEX is up, and a screenshot in the same rule as `exit` is discarded.
   Run `make test/games/BORDER.NEX` first (it also creates the fixtures).
+
+## 8. Cache index (round 3)
+
+**What the cache can and can't save.** I'd hoped to skip unchanged directories by comparing their
+mtimes. That doesn't work: F_STAT of a directory fails (`esx_einval`, measured on NextZXOS, see
+jnext GH #301), and a parent's mtime only changes when its direct children do, so a changed
+grandchild can't be detected without reading the child. Every directory has to be read on every
+start, so the cache doesn't cut scan time. What it gives is an instant first screen (one 4 KB
+read), with the real scan running behind it, and a file that later per-item state (favourites,
+last launched) can live in.
+
+**Design (src/main.c).**
+- `shelf.idx` is in the folder Shelf started from: magic "SHLF", `sizeof(struct lib)`, then the
+  whole struct (dirs, depth, entries) as one block. A bad or missing file just means rescan.
+- Start: load the cache and draw it, then rescan one directory per main-loop turn into `nxt`
+  (keys stay live). When done, if `nxt` differs from `cur` (memcmp; both zeroed before filling)
+  swap, keep the same item selected, and write the file. Unchanged means no write at all, which
+  shrinks the window in which a reset can hit a FAT write.
+- BREAK forces a rescan.
+- Before handover the file is checked with F_STAT; if gone, rescan instead of launching.
+- A failed launch could leave the cwd in a subfolder, so Shelf records its start folder with
+  F_GETCWD and returns to it (also before writing the cache).
+- Needs `--esxdos-stub-writable` in JNext (added to `make run`).
+
+**Tested in JNext:** first run writes a 4064-byte cache; second run reads it in one F_READ and
+draws at once; a newly added file shows up and the cache is rewritten; ENTER still launches.
+**Not tested:** real SD timing, F_OPEN with the create/truncate mode on NextZXOS, the "file vanished"
+path, a stale-cache launch from a subfolder.
+
+Limits: 64 entries, 24 folders; the cache is a fixed 4 KB block, so growing those changes the format
+(the size check discards the old file).

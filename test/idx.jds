@@ -1,0 +1,9 @@
+on frame when FRAME == 705 do
+    screenshot "build/idx1.png"
+end
+on frame when FRAME == 800 do
+    screenshot "build/idx2.png"
+end
+on frame when FRAME == 820 do
+    exit 0
+end

@@ -13,7 +13,7 @@ build:
 
 # Run the spike in JNext with a host folder served as the SD card (test/games has dummy .nex files).
 run: build/shelf.nex
-	/Applications/jnext.app/Contents/MacOS/jnext --load build/shelf.nex --esxdos-stub --esxdos-stub-root test/games
+	/Applications/jnext.app/Contents/MacOS/jnext --load build/shelf.nex --esxdos-stub --esxdos-stub-root test/games --esxdos-stub-writable
 
 clean:
 	rm -rf build
