@@ -221,80 +221,106 @@ static void add_entry(uint8_t d, const char *dpath, const char *lfn, const char 
 /* The folder's .bmp files, matched to the games just found in it (entries first..nxt_count-1) by long
  * name. The folder is read a second time for them, since readdir order is arbitrary and a picture may
  * be listed before its game; a hash of the name keeps the search cheap. */
-static void pair_sidecars(const char *dpath, uint16_t first)
+static void pair_one(uint16_t first)
 {
     static char stem[LFN_SHOW + 1];
-    uint8_t h = esx_f_opendir_ex(dpath, OPENDIR_LFN_AND_SHORT);
-    if (h == 0xff)
+    const char *lfn = (const char *)ebuf + 1;
+    const char *sfn = lfn + strlen(lfn) + 1;
+    const uint8_t *tp = (const uint8_t *)sfn + strlen(sfn) + 1; /* time, date */
+    size_t n;
+    uint16_t hs, j;
+    struct entry *e;
+    if ((ebuf[0] & ESX_DIR_A_DIR) || !ends_with(lfn, "bmp"))
         return;
-    while (esx_f_readdir(h, ebuf) > 0) {
-        const char *lfn = (const char *)ebuf + 1;
-        const char *sfn = lfn + strlen(lfn) + 1;
-        const uint8_t *tp = (const uint8_t *)sfn + strlen(sfn) + 1; /* time, date */
-        size_t n;
-        uint16_t hs, j;
-        struct entry *e;
-        if ((ebuf[0] & ESX_DIR_A_DIR) || !ends_with(lfn, "bmp"))
-            continue;
-        n = strlen(lfn) - 4;
-        if (n > LFN_SHOW)
-            n = LFN_SHOW;
-        memcpy(stem, lfn, n);
-        stem[n] = 0;
-        hs = hash16(stem);
-        for (j = first; j < nxt_count; j++) {
-            e = ent_ptr(base_nxt, j);
-            if (e->h16 == hs && !e->stime && !e->sdate && !strcasecmp(e->title, stem)) {
-                e->stime = tp[0] | (tp[1] << 8);
-                e->sdate = tp[2] | (tp[3] << 8);
-                break;
-            }
+    n = strlen(lfn) - 4;
+    if (n > LFN_SHOW)
+        n = LFN_SHOW;
+    memcpy(stem, lfn, n);
+    stem[n] = 0;
+    hs = hash16(stem);
+    for (j = first; j < nxt_count; j++) {
+        e = ent_ptr(base_nxt, j);
+        if (e->h16 == hs && !e->stime && !e->sdate && !strcasecmp(e->title, stem)) {
+            e->stime = tp[0] | (tp[1] << 8);
+            e->sdate = tp[2] | (tp[3] << 8);
+            break;
         }
     }
-    esx_f_closedir(h);
 }
 
-static void scan_dir(uint8_t d)
+/* A rescan is done in small steps (SCAN_BATCH directory entries per call, one folder after another), so
+ * a folder of a thousand games never holds the main loop for more than a moment. The directory handle
+ * stays open between steps (scan_h). Phase 0 reads the folder, phase 1 reads it again for the .bmp files. */
+#define SCAN_BATCH 12
+static char scan_path[SHORT_PATH_MAX];
+static uint8_t scan_h = 0xff, scan_phase, scan_depth, scan_bmps;
+static uint16_t scan_first;
+
+static void scan_abort(void)
 {
-    static char dpath[SHORT_PATH_MAX];
-    struct dirset *ds = dset(dirs_nxt);
-    uint8_t h, depth = ds->depth[d], bmps = 0;
-    uint16_t first = nxt_count;
-    strcpy(dpath, ds->path[d]);
-    h = esx_f_opendir_ex(dpath, OPENDIR_LFN_AND_SHORT);
-    if (h == 0xff)
-        return;
-    while (esx_f_readdir(h, ebuf) > 0) {
-        const char *lfn = (const char *)ebuf + 1;
-        const char *sfn = lfn + strlen(lfn) + 1;
-        if (lfn[0] == '.') /* . and .. (and hidden dotfiles) */
-            continue;
-        if (ebuf[0] & ESX_DIR_A_DIR)
-            add_dir(dpath, sfn, depth + 1);
-        else if (nxt_count < MAX_ENTRIES && ends_with(lfn, "nex") && strcasecmp(sfn, "shelf.nex"))
-            add_entry(d, dpath, lfn, sfn);
-        else if (ends_with(lfn, "bmp"))
-            bmps = 1;
-    }
-    esx_f_closedir(h);
-    if (bmps && nxt_count > first)
-        pair_sidecars(dpath, first);
+    if (scan_h != 0xff)
+        esx_f_closedir(scan_h);
+    scan_h = 0xff;
 }
 
-/* A rescan is done one directory per call, so the keys stay live while it runs. */
 static void scan_begin(void)
 {
+    scan_abort();
     dirset_init(dirs_nxt);
     nxt_count = 0;
     scan_pos = 0;
     scanning = 1;
 }
 
-static void scan_step(void)
+static void scan_next_dir(void)
 {
-    scan_dir(scan_pos); /* the folder count grows as subdirectories are found */
+    scan_abort();
     if (++scan_pos >= dset(dirs_nxt)->count)
         scanning = 0;
+}
+
+static void scan_step(void)
+{
+    struct dirset *ds = dset(dirs_nxt);
+    uint8_t n = SCAN_BATCH;
+    if (scan_h == 0xff) { /* start the next folder */
+        strcpy(scan_path, ds->path[scan_pos]);
+        scan_depth = ds->depth[scan_pos];
+        scan_first = nxt_count;
+        scan_bmps = 0;
+        scan_phase = 0;
+        scan_h = esx_f_opendir_ex(scan_path, OPENDIR_LFN_AND_SHORT);
+        if (scan_h == 0xff)
+            scan_next_dir();
+        return;
+    }
+    while (n--) {
+        if (esx_f_readdir(scan_h, ebuf) <= 0) { /* end of the folder */
+            esx_f_closedir(scan_h);
+            scan_h = 0xff;
+            if (scan_phase == 0 && scan_bmps && nxt_count > scan_first) {
+                scan_phase = 1;
+                scan_h = esx_f_opendir_ex(scan_path, OPENDIR_LFN_AND_SHORT);
+            }
+            if (scan_h == 0xff)
+                scan_next_dir();
+            return;
+        }
+        if (scan_phase) {
+            pair_one(scan_first);
+        } else {
+            const char *lfn = (const char *)ebuf + 1;
+            const char *sfn = lfn + strlen(lfn) + 1;
+            if (lfn[0] == '.') /* . and .. (and hidden dotfiles) */
+                continue;
+            if (ebuf[0] & ESX_DIR_A_DIR)
+                add_dir(scan_path, sfn, scan_depth + 1);
+            else if (nxt_count < MAX_ENTRIES && ends_with(lfn, "nex") && strcasecmp(sfn, "shelf.nex"))
+                add_entry(scan_pos, scan_path, lfn, sfn);
+            else if (ends_with(lfn, "bmp"))
+                scan_bmps = 1;
+        }
+    }
 }
 
 /* ---- the cache file ----
@@ -1630,6 +1656,7 @@ static void launch(void)
     }
     note_launch(le.key); /* last-launched and count are saved before handing over: NEX does not come back */
     imp_abort();
+    scan_abort();
     if (art_fh != 0xff)
         esx_f_close(art_fh);
     rt_stop(); /* the ROM's interrupt is about to come back */

@@ -382,9 +382,8 @@ filter work; the earlier tests (nav, filter-sort, favourites, history, import, s
 with an `mkart.py` atlas) all still pass.
 
 **Known costs, in the order they will hurt:**
-1. Scanning a folder with hundreds of games is one blocking step (the keys are read per folder, not per
-   file): the first-ever scan of a 1000-game folder holds the UI for several seconds. Fix: keep the
-   directory handle open and read a few entries per loop (the same shape as the importer).
+1. ~~Scanning a folder was one blocking step.~~ Done: the scan keeps its directory handle open and reads
+   12 entries per main-loop pass (`scan_step`), then the same for the .bmp pairing pass.
 2. Sorting is ~1 s per change at 1000 games. Fix: keep a pre-computed name rank per entry (saved in the
    cache), so every sort compares numbers.
 3. `attach_all` is O(games x launch records).
