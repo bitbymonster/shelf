@@ -433,3 +433,34 @@ before a handover.
 frame and scroll keep moving while a sort runs); the stack stays within about 150 bytes of its top.
 **Not verified on hardware:** esxDOS calls with a user IM2 interrupt running, scroll at a row boundary when
 a row takes more than a frame to draw.
+
+## 18. After the first hardware run (round 12)
+
+Fixes from running on a real Next:
+
+- **Centred interface.** The 224 lines of the interface sit in the middle of the 256 (`SCR_TOP` = 16 lines
+  above and below), so a screen that crops the edges loses only margin. The Copper's waits and the scroll
+  offset are relative to `SCR_TOP`; the margins are black sprites (slots 14-19) and the tilemap is clipped
+  to the interface (NR $1B), which also stops it drawing in the margin at all.
+- **Top-left corruption at start-up (probable cause).** At line 0, before the Copper's first wait, the tilemap
+  still had the footer's offset from the previous frame, so its first pixels came from tilemap row 8 of the
+  header map: bytes of the scan buffer at $5D00, which changes during a scan. The tilemap clip removes it.
+  Not seen in JNext, so unconfirmed on hardware.
+- **The frame under the footer.** The sprite clip (NR $19) is ignored with sprites over the border unless
+  NR $15 bit 5 is set (sprites.vhd), so it never worked. The bars now reach the screen edge (header margin,
+  header, footer, footer margin), which hides the frame wherever it strays.
+- **Handing over.** `video_done` hides all 128 sprites, turns Layer 2, the tilemap and sprites off and puts
+  the clips back; `video_init` also hides every sprite first.
+- **Folder paths** are shown with long names ("Games/Ultima V"), kept per folder in a pool of long paths
+  built during the scan (parent's long path + "/" + the folder's long name, 60 characters at most).
+- **Folders:** up to 255 (the entry's folder index is a byte), no longer 64. Each set is two pages: 255 paths of
+  32 bytes and the long-name pool; cache format SHX5 (the old cache is rebuilt on first run).
+- **Joystick:** Kempston/MD port $1F is read in the frame interrupt next to the extended keys; its directions
+  are the arrow keys (bits 0-3), fire (bit 4) launches the selected game. Held directions repeat. Other buttons (bits 5-7
+  and port $37) are unused so far.
+- **Memory:** the importer's buffers, the entry scratch copies, the folder ranks and the two bit sets moved
+  into the unused ULA bitmap ($4a20-$4edf). BSS now ends at about $DBF8 (about 1 KB of stack).
+
+**Verified in JNext:** the centred layout, long paths and 151 folders (a GetIt-like tree), the cache round trip,
+15 games with sub-folders and pictures. **Not verified:** joystick (no way to press it in the script), the
+start-up corruption fix, any of it on hardware.

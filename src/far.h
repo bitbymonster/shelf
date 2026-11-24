@@ -14,7 +14,8 @@
  *
  *   28-35   entry table, set A      128 entries of 64 bytes per page
  *   36-43   entry table, set B      the table "cur" shows is one of these, the rescan "nxt" the other
- *   44      folders                 two sets, 2560 bytes apart
+ *   44, 54  folders: 8.3 paths     set A, set B: 255 paths of 32 bytes, then the count
+ *   55, 56  folders: long names     set A, set B: offsets, then a pool of long paths
  *   45      view                    the filtered, sorted list (2K)
  *   46      launch history          records of 9 bytes, then a 1024-slot hash table over them (at 5120)
  *   47-50   atlas titles            256 per page, 32 bytes each
@@ -33,6 +34,9 @@
 #define PG_ENT_A 28
 #define PG_ENT_B 36
 #define PG_DIRS 44
+#define PG_DIRS_B 54
+#define PG_POOL 55
+#define PG_POOL_B 56
 #define PG_IDX 45
 #define PG_STATE 46
 #define PG_ART_T 47

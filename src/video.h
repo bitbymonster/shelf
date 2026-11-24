@@ -5,7 +5,8 @@
 #include <stdint.h>
 
 #define SCR_W 320
-#define SCR_H 224 /* visible height; Layer 2 and the tilemap are 256 tall, the rest is scroll room */
+#define SCR_H 224 /* height of the interface; Layer 2 and the tilemap are 256 tall, the rest is scroll room */
+#define SCR_TOP 16 /* blank lines above the interface (and as many below): the interface is centred in the 256 */
 #define TM_COLS 80
 #define TM_ROWS 28
 

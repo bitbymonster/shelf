@@ -87,22 +87,24 @@ static void build_tiles(void)
  * (A second map is needed because the content map's rows are all scrolled through the content area.)
  * The coloured bars behind the header and footer text are sprites, which do not scroll at all; the
  * order USL puts the tilemap's text in front of them, and both in front of Layer 2.
- * NR $64 = 32 makes "line 0" the first row of the 320x256 area whatever the video timing is. */
+ * NR $64 = 32 makes "line 0" the first row of the 320x256 area whatever the video timing is.
+ * The 224 lines of the interface sit in the middle of the 256, SCR_TOP lines down, so a screen that crops
+ * the top and bottom edges takes only blank margin (black sprites; the tilemap is clipped to the interface). */
 #define HEADER_H 16
-#define FOOTER_Y 208
+#define FOOTER_Y 208 /* relative to the top of the interface */
 #define WAIT(v) (0x8000u | (v)),  /* hpos 0 */
 #define MOVE(r, x) (((r) << 8) | (x)),
 static const uint16_t copper_prog[] = {
-    WAIT(0)
+    WAIT(SCR_TOP)
     MOVE(NR_TM_MAP, TM_HDR_ADDR >> 8)
-    MOVE(NR_TM_YSCROLL, 0)
-    WAIT(HEADER_H)
+    MOVE(NR_TM_YSCROLL, (0 - SCR_TOP) & 255) /* header = tilemap lines 0.. */
+    WAIT(SCR_TOP + HEADER_H)
     MOVE(NR_TM_MAP, TM_MAP_ADDR >> 8)
     MOVE(NR_L2_YSCROLL, 0)    /* word 5: patched with the scroll offset */
     MOVE(NR_TM_YSCROLL, 0)    /* word 6: patched */
-    WAIT(FOOTER_Y)
+    WAIT(SCR_TOP + FOOTER_Y)
     MOVE(NR_TM_MAP, TM_HDR_ADDR >> 8)
-    MOVE(NR_TM_YSCROLL, (16 - FOOTER_Y) & 255) /* footer = tilemap lines 16.. */
+    MOVE(NR_TM_YSCROLL, (16 - SCR_TOP - FOOTER_Y) & 255) /* footer = tilemap lines 16.. */
     0x81ffu                   /* wait for line 511: never */
 };
 #define COPPER_PATCH_A 11 /* byte addresses of the two scroll values */
@@ -123,7 +125,7 @@ static void copper_start(void)
 
 void video_set_scroll(uint16_t s)
 {
-    uint8_t off = (uint8_t)(s - HEADER_H);
+    uint8_t off = (uint8_t)(s - SCR_TOP - HEADER_H);
     ZXN_WRITE_REG(NR_COPPER_ADDR, COPPER_PATCH_A);
     ZXN_WRITE_REG(NR_COPPER_DATA, off);
     ZXN_WRITE_REG(NR_COPPER_ADDR, COPPER_PATCH_B);
@@ -145,15 +147,19 @@ void video_wait_frame(void)
 }
 
 /* ---- sprites ----
- * Slots 0-7: the selection frame. Slots 8-13: the header and footer bars. A higher slot is drawn in
- * front, so the bars hide the frame when the selected tile has scrolled under them.
+ * Slots 0-7: the selection frame. Slots 8-13: the header and footer bars; 14-19: the black margins above
+ * and below. A higher slot is drawn in front, so the bars and margins hide the frame when the selected
+ * tile has scrolled under them (the margins reach the edge of the screen, so nothing of it escapes).
  * Patterns (256 bytes, 16x16, 8 bits, sprite palette index; 0xE3 is transparent):
- *   0 solid bar colour (index 1)     1 horizontal bar: top 3 rows, index 2     2 vertical bar: left 3 columns */
+ *   0 solid bar colour (index 1)     1 horizontal bar: top 3 rows, index 2     2 vertical bar: left 3 columns
+ *   3 solid black (index 3) */
 #define PAT_SOLID 0
 #define PAT_HBAR 1
 #define PAT_VBAR 2
+#define PAT_BLACK 3
 #define SPR_FRAME 0
 #define SPR_BARS 8
+#define SPR_MARGINS 14
 #define SPR_TRANSP 0xe3
 
 static void sprite(uint8_t n, uint16_t x, uint8_t y, uint8_t a2, uint8_t pattern, uint8_t a4)
@@ -180,11 +186,21 @@ static void pattern_upload(uint8_t n, const uint8_t *p)
         z80_outp(0x5b, p[k]);
 }
 
+/* Every sprite off: what Shelf leaves behind must not show in whatever runs next (or sits there from before). */
+static void sprites_off(void)
+{
+    uint8_t i = 0;
+    do
+        sprite_hide(i);
+    while (++i < 128);
+}
+
 static void sprites_init(void)
 {
-    static uint8_t pat[256];
+    uint8_t *pat = (uint8_t *)0x4000; /* scratch: the thumbnail buffer is not in use yet */
     uint8_t i, x, y;
-    memset(pat, 1, sizeof pat);
+    sprites_off();
+    memset(pat, 1, 256);
     pattern_upload(PAT_SOLID, pat);
     for (y = 0; y < 16; y++)
         for (x = 0; x < 16; x++)
@@ -194,21 +210,19 @@ static void sprites_init(void)
         for (x = 0; x < 16; x++)
             pat[y * 16 + x] = x < 3 ? 2 : SPR_TRANSP;
     pattern_upload(PAT_VBAR, pat);
+    memset(pat, 3, 256);
+    pattern_upload(PAT_BLACK, pat);
     ZXN_WRITE_REG(NR_PAL_CTRL, 0x20); /* sprites, first palette */
     ZXN_WRITE_REG(NR_PAL_INDEX, 1);
     ZXN_WRITE_REG(0x41, 0x0d);         /* 1: the bar colour */
     ZXN_WRITE_REG(0x41, 0xfc);         /* 2: the frame colour, which video_frame_colour() pulses */
+    ZXN_WRITE_REG(0x41, 0x00);         /* 3: black */
     for (i = 0; i < 3; i++) {
-        sprite(SPR_BARS + i, i * 128, 0, 0, PAT_SOLID, 0x18);            /* header: 3 x 128 px (8x wide) */
-        sprite(SPR_BARS + 3 + i, i * 128, FOOTER_Y, 0, PAT_SOLID, 0x18); /* footer */
+        sprite(SPR_BARS + i, i * 128, SCR_TOP, 0, PAT_SOLID, 0x18);                  /* header: 3 x 128 px (8x wide) */
+        sprite(SPR_BARS + 3 + i, i * 128, SCR_TOP + FOOTER_Y, 0, PAT_SOLID, 0x18);   /* footer */
+        sprite(SPR_MARGINS + i, i * 128, 0, 0, PAT_BLACK, 0x18);                     /* above the header */
+        sprite(SPR_MARGINS + 3 + i, i * 128, SCR_TOP + SCR_H, 0, PAT_BLACK, 0x18);   /* below the footer */
     }
-    for (i = 0; i < 8; i++)
-        sprite_hide(SPR_FRAME + i);
-    ZXN_WRITE_REG(NR_CLIP_CTRL, 0x02);
-    ZXN_WRITE_REG(NR_CLIP_SPR, 0);
-    ZXN_WRITE_REG(NR_CLIP_SPR, 159);
-    ZXN_WRITE_REG(NR_CLIP_SPR, 0);
-    ZXN_WRITE_REG(NR_CLIP_SPR, (uint8_t)(SCR_H - 1));
 }
 
 /* The selection frame is eight stretched sprites round an 80x64 cell with its top left at (x, y) on
@@ -216,7 +230,7 @@ static void sprites_init(void)
  * down each side, each pair overlapping in the middle. Every bar is 3 pixels thick. */
 static void fbar(uint8_t n, int16_t x, int16_t y, uint8_t a2, uint8_t pattern, uint8_t a4)
 {
-    if (y < 0 || y > SCR_H - 1)
+    if (y < 0 || y > SCR_TOP + SCR_H - 1)
         sprite_hide(SPR_FRAME + n);
     else
         sprite(SPR_FRAME + n, (uint16_t)x, (uint8_t)y, a2, pattern, a4);
@@ -302,7 +316,7 @@ void video_init(void)
     ZXN_WRITE_REG(NR_TM_CTRL, 0xc0);
     tm_clear();
 
-    /* Layer 2: 320x256x8, no scroll, clipped to the visible 224 lines (X is doubled for the clip) */
+    /* Layer 2: 320x256x8, no scroll, the whole screen; the tilemap is clipped to the interface (X is doubled for the clip) */
     ZXN_WRITE_REG(NR_L2_BANK, L2_BANK16);
     ZXN_WRITE_REG(NR_L2_CTRL, 0x10);
     ZXN_WRITE_REG(NR_L2_XSCROLL, 0);
@@ -312,11 +326,11 @@ void video_init(void)
     ZXN_WRITE_REG(NR_CLIP_L2, 0);
     ZXN_WRITE_REG(NR_CLIP_L2, 159);
     ZXN_WRITE_REG(NR_CLIP_L2, 0);
-    ZXN_WRITE_REG(NR_CLIP_L2, (uint8_t)(SCR_H - 1));
+    ZXN_WRITE_REG(NR_CLIP_L2, 255);
     ZXN_WRITE_REG(NR_CLIP_TM, 0);
     ZXN_WRITE_REG(NR_CLIP_TM, 159);
-    ZXN_WRITE_REG(NR_CLIP_TM, 0);
-    ZXN_WRITE_REG(NR_CLIP_TM, (uint8_t)(SCR_H - 1));
+    ZXN_WRITE_REG(NR_CLIP_TM, SCR_TOP);
+    ZXN_WRITE_REG(NR_CLIP_TM, SCR_TOP + SCR_H - 1);
 
     /* tilemap over sprites over Layer 2 (USL), sprites enabled and allowed over the border area, ULA off */
     ZXN_WRITE_REG(NR_LAYERS, 0x10 | 0x02 | 0x01);
@@ -333,21 +347,26 @@ void video_done(void)
 {
     ZXN_WRITE_REG(NR_COPPER_CTRL, 0); /* stop the Copper before anything else */
     ZXN_WRITE_MMU0(0xff);
+    sprites_off(); /* nothing of Shelf stays on screen: no sprites, no Layer 2, no tilemap */
     ZXN_WRITE_REG(NR_L2_YSCROLL, 0);
     ZXN_WRITE_REG(NR_TM_YSCROLL, 0);
     ZXN_WRITE_REG(NR_LINE_OFFSET, saved[S_LINEOFF]);
-    ZXN_WRITE_REG(NR_CLIP_CTRL, 0x02);
-    ZXN_WRITE_REG(NR_CLIP_SPR, 0);
-    ZXN_WRITE_REG(NR_CLIP_SPR, 255);
-    ZXN_WRITE_REG(NR_CLIP_SPR, 0);
-    ZXN_WRITE_REG(NR_CLIP_SPR, 191);
-    ZXN_WRITE_REG(NR_DISPLAY1, saved[S_DISPLAY1]);
-    ZXN_WRITE_REG(NR_TM_CTRL, saved[S_TMCTRL]);
+    ZXN_WRITE_REG(NR_CLIP_CTRL, 0x0b); /* all the clip indices back to the start... */
+    ZXN_WRITE_REG(NR_CLIP_L2, 0);
+    ZXN_WRITE_REG(NR_CLIP_L2, 255);
+    ZXN_WRITE_REG(NR_CLIP_L2, 0);
+    ZXN_WRITE_REG(NR_CLIP_L2, 191);
+    ZXN_WRITE_REG(NR_CLIP_TM, 0);
+    ZXN_WRITE_REG(NR_CLIP_TM, 159);
+    ZXN_WRITE_REG(NR_CLIP_TM, 0);
+    ZXN_WRITE_REG(NR_CLIP_TM, 255);
+    ZXN_WRITE_REG(NR_DISPLAY1, saved[S_DISPLAY1] & 0x7f);
+    ZXN_WRITE_REG(NR_TM_CTRL, saved[S_TMCTRL] & 0x7f);
     ZXN_WRITE_REG(NR_TM_MAP, saved[S_TMMAP]);
     ZXN_WRITE_REG(NR_TM_DEFS, saved[S_TMDEFS]);
     ZXN_WRITE_REG(NR_L2_CTRL, saved[S_L2CTRL]);
     ZXN_WRITE_REG(NR_L2_BANK, saved[S_L2BANK]);
-    ZXN_WRITE_REG(NR_LAYERS, saved[S_LAYERS]);
+    ZXN_WRITE_REG(NR_LAYERS, saved[S_LAYERS] & 0xfc); /* sprites off, and not over the border */
     ZXN_WRITE_REG(NR_ULA_CTRL, saved[S_ULA]);
     ZXN_WRITE_REG(NR_CPU_SPEED, saved[S_SPEED] & 3);
 }
