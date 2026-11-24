@@ -351,7 +351,7 @@ What candycrisis taught (`next_mem.h`) and what Shelf took from it:
   leave MMU7 alone and an OUT costs nothing. Before a handover `far_done()` puts the original page back.
 
 The page map (kept in `far.h`):
-`28-35` entries A, `36-43` entries B, `44` folders (two sets), `45` order/view/merge scratch,
+`28-35` entries A, `36-43` entries B, `44` folders (two sets), `45` the view, `53` sort keys + order + merge scratch,
 `46` launch records, `47-50` atlas titles, `51` atlas stamps + title hashes, `52` atlas hash table.
 
 Consequences, all in `main.c`:
@@ -384,8 +384,10 @@ with an `mkart.py` atlas) all still pass.
 **Known costs, in the order they will hurt:**
 1. ~~Scanning a folder was one blocking step.~~ Done: the scan keeps its directory handle open and reads
    12 entries per main-loop pass (`scan_step`), then the same for the .bmp pairing pass.
-2. Sorting is ~1 s per change at 1000 games. Fix: keep a pre-computed name rank per entry (saved in the
-   cache), so every sort compares numbers.
+2. ~~Sorting was ~1.6 s per change at 1000 games.~~ Done: each entry has an alphabetical `rank` (saved in
+   the cache, recomputed only when the library changes: `rank_all`, one title sort, ~1.5 s), and every other
+   sort compares two 16-bit keys (favourite + mode value, then rank) held with the order and scratch in one
+   page (53), with no paging in the merge loop: under 35 frames (<0.7 s) in JNext. The cache is now `SHX4`.
 3. `attach_all` is O(games x launch records).
 
 ### To do (from the user)

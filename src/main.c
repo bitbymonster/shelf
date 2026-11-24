@@ -94,21 +94,21 @@ struct entry {
     uint8_t fav;                    /* 32 1 = favourite */
     uint16_t last, count;           /* 33 launch history */
     uint16_t art;                   /* 37 atlas record, NONE16 = none */
-    char file[13];                  /* 39 8.3 name, what is launched */
-    uint16_t stime, sdate;          /* 52 time and date of a .bmp beside it with the same name; 0, 0 = none */
-    uint32_t key;                   /* 56 hash of "folder/FILE" (the history is kept under it) */
-    uint16_t h16;                   /* 60 hash16 of the title */
-    uint8_t pad[2];                 /* 62 */
+    uint16_t rank;                  /* 39 place in the alphabetical order of titles (rank_all); saved in the cache */
+    char file[13];                  /* 41 8.3 name, what is launched */
+    uint16_t stime, sdate;          /* 54 time and date of a .bmp beside it with the same name; 0, 0 = none */
+    uint32_t key;                   /* 58 hash of "folder/FILE" (the history is kept under it) */
+    uint16_t h16;                   /* 62 hash16 of the title */
 };
 struct skey { /* the first part of an entry: what sorting looks at */
     char title[LFN_SHOW + 1];
     uint8_t dir, fav;
-    uint16_t last, count, art;
+    uint16_t last, count, art, rank;
 };
 #define DYN_OFF 32 /* fav, last, count, art: 7 bytes of run-time state */
 #define DYN_LEN 7
 typedef char assert_entry_size[sizeof(struct entry) == 64 ? 1 : -1];
-typedef char assert_skey_size[sizeof(struct skey) == 39 ? 1 : -1];
+typedef char assert_skey_size[sizeof(struct skey) == 41 ? 1 : -1];
 
 struct dirset { /* the folders found: short path of each, [0] is "." */
     uint8_t count;
@@ -329,7 +329,7 @@ static void scan_step(void)
  * means rescan. Only written when it changed. */
 #define IDX_NAME "shelf.idx"
 struct idx_head {
-    char magic[4];  /* "SHX3" */
+    char magic[4];  /* "SHX4" */
     uint16_t esize; /* sizeof(struct entry) and sizeof(struct dirset): a rebuilt Shelf with new layouts ignores an old file */
     uint16_t dsize;
     uint16_t count;
@@ -368,7 +368,7 @@ static void idx_load(void)
     dirset_init(dirs_cur);
     if (h == 0xff)
         return;
-    if (esx_f_read(h, &hd, sizeof hd) == sizeof hd && !memcmp(hd.magic, "SHX3", 4) && hd.esize == sizeof(struct entry) &&
+    if (esx_f_read(h, &hd, sizeof hd) == sizeof hd && !memcmp(hd.magic, "SHX4", 4) && hd.esize == sizeof(struct entry) &&
         hd.dsize == sizeof(struct dirset) && hd.count <= MAX_ENTRIES) {
         far_map(PG_DIRS);
         ok = esx_f_read(h, FAR_WIN + dirs_cur, sizeof(struct dirset)) == sizeof(struct dirset) && ent_io(h, hd.count, 0);
@@ -388,7 +388,7 @@ static void idx_save(void)
     h = esx_f_open(IDX_NAME, ESX_MODE_W | ESX_MODE_OPEN_CREAT_TRUNC);
     if (h == 0xff)
         return;
-    memcpy(hd.magic, "SHX3", 4);
+    memcpy(hd.magic, "SHX4", 4);
     hd.esize = sizeof(struct entry);
     hd.dsize = sizeof(struct dirset);
     hd.count = cur_count;
@@ -672,21 +672,22 @@ static void art_create(void)
  * space-separated word of it must appear in the title as a subsequence (so "mnr" finds "Manic Miner"),
  * in any case. */
 #define FILTER_MAX 24
-#define IDX_ORDER 0
-#define IDX_VIEW 2048
-#define IDX_TMP 4096
+/* page PG_KEY: the sort keys (below), then the order and the merge scratch */
+#define KEY_ORD 4096
+#define KEY_TMP 6144
+#define IDX_VIEW 0     /* in page PG_IDX */
 static uint16_t view_count;
 static char filter[FILTER_MAX + 1];
 static uint8_t flen;
 
-static uint16_t *idx_arr(uint16_t off) /* in the window */
+static uint16_t *idx_arr(uint8_t page, uint16_t off) /* in the window */
 {
-    far_map(PG_IDX);
+    far_map(page);
     return (uint16_t *)(FAR_WIN + off);
 }
-#define ORD(i) idx_arr(IDX_ORDER)[i]
-#define VIEW(i) idx_arr(IDX_VIEW)[i]
-#define TMP(i) idx_arr(IDX_TMP)[i]
+#define ORD(i) idx_arr(PG_KEY, KEY_ORD)[i]
+#define VIEW(i) idx_arr(PG_IDX, IDX_VIEW)[i]
+#define TMP(i) idx_arr(PG_KEY, KEY_TMP)[i]
 
 static uint16_t view_at(uint16_t i)
 {
@@ -714,44 +715,71 @@ static uint8_t matches(const char *title)
     return 1;
 }
 
-/* Favourites first, then the sort mode, ties (and the whole of "name") by title. */
-static int8_t cmp_idx(uint16_t a, uint16_t b)
+static uint8_t by_title; /* sorting alphabetically by title (rank_all) rather than by key */
+
+/* Alphabetical, for rank_all (the only place titles are compared to sort). */
+static int8_t cmp_title(uint16_t a, uint16_t b)
 {
-    static struct skey ka, kb;
-    int8_t r = 0;
+    static char ta[LFN_SHOW + 1];
     int c;
-    memcpy(&ka, ent_ptr(base_cur, a), sizeof ka);
-    memcpy(&kb, ent_ptr(base_cur, b), sizeof kb);
-    if (ka.fav != kb.fav) /* favourites are pinned to the top, whatever the order */
-        return ka.fav ? -1 : 1;
-    switch (sort_mode) {
-    case SORT_RECENT: /* newest first */
-        r = ka.last == kb.last ? 0 : ka.last > kb.last ? -1 : 1;
-        break;
-    case SORT_PLAYED: /* most first */
-        r = ka.count == kb.count ? 0 : ka.count > kb.count ? -1 : 1;
-        break;
-    case SORT_FOLDER:
-        r = dir_rank[ka.dir] == dir_rank[kb.dir] ? 0 : dir_rank[ka.dir] < dir_rank[kb.dir] ? -1 : 1;
-        break;
-    }
-    if (sort_rev)
-        r = -r;
-    if (!r) {
-        c = strcasecmp(ka.title, kb.title);
-        r = c < 0 ? -1 : c > 0;
-        if (sort_mode == SORT_NAME && sort_rev)
-            r = -r;
-    }
-    return r;
+    strcpy(ta, ent_ptr(base_cur, a)->title);
+    c = strcasecmp(ta, ent_ptr(base_cur, b)->title);
+    return c < 0 ? -1 : c > 0;
 }
 
-/* Bottom-up merge sort of order[] (stable). Each pass merges runs of w into runs of 2w through the scratch. */
+/* Every sort but the alphabetical one compares a key per entry, kept with the order and the scratch in
+ * one page: hi = favourites first (bit 15), then the mode's value (15 bits: newest, most played, folder
+ * place); lo = the alphabetical rank, which is distinct, so there are no ties. Reversing flips the mode's
+ * value (and the rank for "name"); favourites stay on top. */
+#define KEY_HI 0
+#define KEY_LO 2048
+static void build_keys(void)
+{
+    uint16_t i, prim, rk, hi;
+    struct entry *e;
+    for (i = 0; i < cur_count; i++) {
+        e = ent_ptr(base_cur, i);
+        switch (sort_mode) {
+        case SORT_RECENT:
+            prim = 0x7fff - (e->last > 0x7fff ? 0x7fff : e->last);
+            break;
+        case SORT_PLAYED:
+            prim = 0x7fff - (e->count > 0x7fff ? 0x7fff : e->count);
+            break;
+        case SORT_FOLDER:
+            prim = dir_rank[e->dir];
+            break;
+        default:
+            prim = 0;
+        }
+        rk = e->rank;
+        hi = e->fav ? 0 : 0x8000;
+        if (sort_rev) {
+            prim = 0x7fff - prim;
+            if (sort_mode == SORT_NAME)
+                rk = 1023 - rk;
+        }
+        far_map(PG_KEY);
+        ((uint16_t *)(FAR_WIN + KEY_HI))[i] = hi | prim;
+        ((uint16_t *)(FAR_WIN + KEY_LO))[i] = rk;
+    }
+}
+
+/* Bottom-up merge sort of the order (stable), in the key page. Each pass merges runs of w into runs of
+ * 2w through the scratch. With by_title (rank_all) it compares titles, which pages the entries in. */
 static void sort_order(void)
 {
-    uint16_t n = cur_count, w, lo, mid, hi, a, b, k, x, y, i;
+    uint16_t *ord, *tmp, *kh, *kl, n = cur_count, w, lo, mid, hi, a, b, k, x, y, i;
+    uint8_t lt;
+    if (!by_title)
+        build_keys();
+    far_map(PG_KEY);
+    kh = (uint16_t *)(FAR_WIN + KEY_HI);
+    kl = (uint16_t *)(FAR_WIN + KEY_LO);
+    ord = (uint16_t *)(FAR_WIN + KEY_ORD);
+    tmp = (uint16_t *)(FAR_WIN + KEY_TMP);
     for (i = 0; i < n; i++)
-        ORD(i) = i;
+        ord[i] = i;
     for (w = 1; w < n; w <<= 1) {
         for (lo = 0; lo < n; lo += w << 1) {
             mid = lo + w < n ? lo + w : n;
@@ -760,24 +788,40 @@ static void sort_order(void)
             b = mid;
             k = lo;
             while (a < mid && b < hi) {
-                x = ORD(a);
-                y = ORD(b);
-                if (cmp_idx(y, x) < 0) {
-                    TMP(k++) = y;
+                x = ord[a];
+                y = ord[b];
+                if (by_title) {
+                    lt = cmp_title(y, x) < 0;
+                    far_map(PG_KEY);
+                } else
+                    lt = kh[y] != kh[x] ? kh[y] < kh[x] : kl[y] < kl[x];
+                if (lt) {
+                    tmp[k++] = y;
                     b++;
                 } else {
-                    TMP(k++) = x;
+                    tmp[k++] = x;
                     a++;
                 }
             }
             while (a < mid)
-                TMP(k++) = ORD(a++);
+                tmp[k++] = ord[a++];
             while (b < hi)
-                TMP(k++) = ORD(b++);
+                tmp[k++] = ord[b++];
         }
-        far_map(PG_IDX);
-        memcpy(FAR_WIN + IDX_ORDER, FAR_WIN + IDX_TMP, n * 2);
+        memcpy(ord, tmp, n * 2);
     }
+}
+
+/* Give every entry its alphabetical place: one title sort when the library changes, so that every
+ * later sort (by played, recent, folder, favourites, reverse) compares numbers. */
+static void rank_all(void)
+{
+    uint16_t i;
+    by_title = 1;
+    sort_order();
+    by_title = 0;
+    for (i = 0; i < cur_count; i++)
+        ent_ptr(base_cur, ORD(i))->rank = i;
 }
 
 /* The alphabetical place of each folder (for the "folder" sort), and which entries have which of
@@ -824,14 +868,20 @@ static void attach_all(void)
 static uint16_t selected; /* position in view[] */
 static void rebuild_view(uint16_t keep, uint8_t resort)
 {
-    uint16_t i, e;
+    static uint16_t bounce[64];
+    uint16_t i, e, n;
     if (resort)
         sort_order();
     view_count = 0;
     if (!flen) {
         view_count = cur_count;
-        far_map(PG_IDX);
-        memcpy(FAR_WIN + IDX_VIEW, FAR_WIN + IDX_ORDER, cur_count * 2);
+        for (i = 0; i < cur_count; i += 64) { /* order is in another page: copy through main memory */
+            n = cur_count - i < 64 ? cur_count - i : 64;
+            far_map(PG_KEY);
+            memcpy(bounce, FAR_WIN + KEY_ORD + i * 2, n * 2);
+            far_map(PG_IDX);
+            memcpy(FAR_WIN + IDX_VIEW + i * 2, bounce, n * 2);
+        }
     } else
         for (i = 0; i < cur_count; i++) {
             e = ORD(i);
@@ -1602,6 +1652,7 @@ static uint8_t scan_same(void)
         ent_get(base_nxt, i, &b);
         memset((uint8_t *)&a + DYN_OFF, 0, DYN_LEN);
         memset((uint8_t *)&b + DYN_OFF, 0, DYN_LEN);
+        a.rank = b.rank = 0; /* only the cache has one */
         if (memcmp(&a, &b, sizeof a))
             return 0;
     }
@@ -1627,6 +1678,7 @@ static void finish_scan(void)
     dirs_cur = dirs_nxt;
     dirs_nxt = o;
     cur_count = nxt_count;
+    rank_all();
     idx_save();
     attach_all();
     rebuild_view(NONE16, 1);

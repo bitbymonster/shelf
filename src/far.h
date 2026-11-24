@@ -15,11 +15,12 @@
  *   28-35   entry table, set A      128 entries of 64 bytes per page
  *   36-43   entry table, set B      the table "cur" shows is one of these, the rescan "nxt" the other
  *   44      folders                 two sets, 2560 bytes apart
- *   45      indexes                 order (all entries, sorted), view (filtered), merge scratch; 2K each
+ *   45      view                    the filtered, sorted list (2K)
  *   46      launch history          records of 9 bytes
  *   47-50   atlas titles            256 per page, 32 bytes each
  *   51      atlas stamps and title hashes
  *   52      atlas hash table
+ *   53      sort keys (4K), order and merge scratch (2K each)
  */
 #ifndef FAR_H
 #define FAR_H
@@ -37,6 +38,7 @@
 #define PG_ART_T 47
 #define PG_ART_S 51
 #define PG_ART_H 52
+#define PG_KEY 53
 
 /* Always writes the register: an esxDOS call is not trusted to leave MMU7 alone, and an OUT is cheap. */
 #define far_map(p) ZXN_WRITE_REG(NR_MMU7, (p))
