@@ -105,6 +105,8 @@ static const uint16_t copper_prog[] = {
     WAIT(SCR_TOP + FOOTER_Y)
     MOVE(NR_TM_MAP, TM_HDR_ADDR >> 8)
     MOVE(NR_TM_YSCROLL, (16 - SCR_TOP - FOOTER_Y) & 255) /* footer = tilemap lines 16.. */
+    WAIT(SCR_TOP + SCR_H)     /* below the interface: set up line SCR_TOP of the next frame now, as the Copper */
+    MOVE(NR_TM_YSCROLL, (0 - SCR_TOP) & 255) /* only acts at its first wait, after that line has begun */
     0x81ffu                   /* wait for line 511: never */
 };
 #define COPPER_PATCH_A 11 /* byte addresses of the two scroll values */
