@@ -210,45 +210,37 @@ static uint8_t still_there(const struct entry *e)
 }
 
 /* ---- screen ----
- * A grid of tiles, GRID_COLS across and GRID_ROWS visible, between a header and a footer bar.
- * Panels are Layer 2 rectangles, text is tilemap characters (80 columns, so 4 pixels each in the
- * 320-pixel space). Thumbnails will be sprites later; for now each tile has a tint made from its name. */
+ * A grid of tiles, GRID_COLS across, scrolling smoothly under a fixed header and footer (see video.c).
+ * The grid lives in a 256-line ring: grid row r is drawn at ring lines (r % 4) * 64, which is both
+ * where its Layer 2 panels and where its tilemap text go, so four rows fill the ring. The scroll
+ * position is just a number of pixels; the Copper turns it into the two Y offsets. A row is drawn
+ * into the ring before it scrolls into view and is never touched while it is visible. */
 #define GRID_COLS 4
-#define GRID_ROWS 3
+#define GRID_ROWS 3 /* rows that fit between the bars */
 #define CELL_W 80
 #define CELL_H 64
-#define GRID_Y 16 /* below the header (two text rows) */
+#define VIEW_H 192 /* lines between the header and the footer */
 #define TILE_CHARS 17 /* text columns inside a tile */
+#define SCROLL_STEP 8 /* pixels per frame */
 
-static uint8_t top_row; /* first visible grid row */
+static uint8_t selected;
+static uint16_t scroll_px, scroll_to;
+static uint8_t drawn[4]; /* which grid row each ring slot holds; 0xff = none */
 
-static void tile_pos(uint8_t i, uint16_t *x, uint8_t *y)
-{
-    uint8_t slot = i - top_row * GRID_COLS;
-    *x = (slot % GRID_COLS) * CELL_W;
-    *y = GRID_Y + (slot / GRID_COLS) * CELL_H;
-}
-
-static uint8_t tile_visible(uint8_t i)
-{
-    uint8_t r = i / GRID_COLS;
-    return r >= top_row && r < top_row + GRID_ROWS;
-}
-
-static void draw_tile(uint8_t i, uint8_t selected)
+static void draw_tile(uint8_t i)
 {
     const struct entry *e = &cur.entries[i];
-    uint16_t x;
-    uint8_t y, h = 0, n, c, col, row, brk;
+    uint8_t row = i / GRID_COLS, slot = row & 3, sel = i == selected;
+    uint16_t x = (i % GRID_COLS) * CELL_W;
+    uint8_t y = slot * CELL_H, h = 0, n, c, tcol, trow, brk;
     const char *p;
-    tile_pos(i, &x, &y);
     for (p = e->title; *p; p++)
         h += (uint8_t)*p;
-    l2_rect(x + 2, y + 2, CELL_W - 4, CELL_H - 4, selected ? C_PANEL_SEL : C_PANEL);
+    l2_rect(x + 2, y + 2, CELL_W - 4, CELL_H - 4, sel ? C_PANEL_SEL : C_PANEL);
     l2_rect(x + 4, y + 4, CELL_W - 8, 34, C_ART0 + (h & 7));
-    col = x / 4 + 1; /* text columns are 4 pixels wide; one column of padding inside the panel */
-    row = y / 8 + 5;
-    tm_clear_rect(col, row, TILE_CHARS, 2);
+    tcol = x / 4 + 1; /* text columns are 4 pixels wide; one column of padding inside the panel */
+    trow = slot * 8 + 5;
+    tm_clear_rect(tcol, trow, TILE_CHARS, 2);
     /* two lines, the break at the last space that fits */
     n = strlen(e->title);
     brk = n;
@@ -260,24 +252,49 @@ static void draw_tile(uint8_t i, uint8_t selected)
                 break;
             }
     }
-    tm_text(col, row, e->title, selected ? T_HILITE : T_WHITE, brk);
+    tm_text(tcol, trow, e->title, sel ? T_HILITE : T_WHITE, brk);
     p = e->title + brk;
     while (*p == ' ')
         p++;
-    tm_text(col, row + 1, p, selected ? T_HILITE : T_DIM, TILE_CHARS);
+    tm_text(tcol, trow + 1, p, sel ? T_HILITE : T_DIM, TILE_CHARS);
 }
 
-static void draw_bars(uint8_t sel)
+static void draw_row(uint8_t r)
 {
-    char num[8];
-    uint8_t i;
-    l2_rect(0, 0, SCR_W, GRID_Y, C_BAR);
-    l2_rect(0, GRID_Y + GRID_ROWS * CELL_H, SCR_W, SCR_H - (GRID_Y + GRID_ROWS * CELL_H), C_BAR);
-    tm_clear_rect(0, 0, TM_COLS, 2);
-    tm_clear_rect(0, 26, TM_COLS, 2);
+    uint8_t slot = r & 3, i;
+    l2_rect(0, slot * CELL_H, SCR_W, CELL_H, C_BG);
+    tm_clear_rect(0, slot * 8, TM_COLS, 8);
+    for (i = r * GRID_COLS; i < r * GRID_COLS + GRID_COLS && i < cur.count; i++)
+        draw_tile(i);
+    drawn[slot] = r;
+}
+
+/* Make sure every row that is (even partly) in view at the current scroll is in the ring. */
+static void ensure_rows(void)
+{
+    uint8_t r, last = (scroll_px + VIEW_H - 1) / CELL_H;
+    for (r = scroll_px / CELL_H; r <= last; r++)
+        if (drawn[r & 3] != r)
+            draw_row(r);
+}
+
+static void redraw_tile(uint8_t i)
+{
+    if (drawn[(i / GRID_COLS) & 3] == i / GRID_COLS)
+        draw_tile(i);
+}
+
+/* Header and footer text. The tilemap's rows 0-1 and 2-3 are never used by the grid (its text is in
+ * rows 5-6 of each 8-row cell), and the Copper shows them at the top and bottom of the screen. */
+static void draw_bars(void)
+{
+    char num[10];
+    uint8_t i = cur.count;
+    tm_target(1);
+    tm_clear_rect(0, 0, TM_COLS, 4);
     tm_text(2, 0, "SHELF", T_HILITE, 5);
-    /* item count, then the scan state */
-    i = cur.count;
+    tm_text(20, 0, "sort: name", T_BAR, 10); /* placeholders until sorting and filtering exist */
+    tm_text(40, 0, "filter: -", T_BAR, 9);
     num[0] = i >= 100 ? '0' + i / 100 : ' ';
     num[1] = i >= 10 ? '0' + (i / 10) % 10 : ' ';
     num[2] = '0' + i % 10;
@@ -286,41 +303,60 @@ static void draw_bars(uint8_t sel)
     if (scanning)
         tm_text(14, 1, "scanning...", T_BAR, 11);
     if (cur.count) {
-        const struct entry *e = &cur.entries[sel];
-        tm_text(2, 26, e->title, T_WHITE, 76);
-        tm_text(2, 27, cur.dirs[e->dir][0] ? cur.dirs[e->dir] : ".", T_BAR, 60);
+        const struct entry *e = &cur.entries[selected];
+        tm_text(2, 2, e->title, T_WHITE, 76);
+        tm_text(2, 3, cur.dirs[e->dir][0] ? cur.dirs[e->dir] : ".", T_BAR, 60);
     } else
-        tm_text(2, 26, scanning ? "Looking..." : "No .nex files found", T_WHITE, 40);
+        tm_text(2, 2, scanning ? "Looking..." : "No .nex files found", T_WHITE, 40);
+    tm_target(0);
 }
 
-static void draw(uint8_t sel)
+/* Scroll so that the selected row is in view, and draw everything from scratch, no animation. */
+static void scroll_target(void)
 {
-    uint8_t i, first = top_row * GRID_COLS;
-    l2_rect(0, GRID_Y, SCR_W, GRID_ROWS * CELL_H, C_BG);
-    tm_clear_rect(0, 2, TM_COLS, 24);
-    for (i = first; i < cur.count && i < first + GRID_COLS * GRID_ROWS; i++)
-        draw_tile(i, i == sel);
-    draw_bars(sel);
+    uint8_t row = selected / GRID_COLS, top = scroll_to / CELL_H;
+    if (row < top)
+        scroll_to = (uint16_t)row * CELL_H;
+    else if (row >= top + GRID_ROWS)
+        scroll_to = (uint16_t)(row - GRID_ROWS + 1) * CELL_H;
 }
 
-static void move_sel(uint8_t *sel, uint8_t to)
+static void draw_all(void)
 {
-    uint8_t row = to / GRID_COLS;
-    uint8_t old = *sel;
-    *sel = to;
-    if (row < top_row || row >= top_row + GRID_ROWS) {
-        top_row = row < top_row ? row : row - GRID_ROWS + 1;
-        draw(to);
-        return;
-    }
-    draw_tile(old, 0);
-    draw_tile(to, 1);
-    draw_bars(to);
+    memset(drawn, 0xff, sizeof drawn);
+    scroll_to = 0;
+    scroll_target();
+    scroll_px = scroll_to;
+    ensure_rows();
+    draw_bars();
+    video_set_scroll(scroll_px);
+}
+
+static void scroll_step(void)
+{
+    if (scroll_px < scroll_to)
+        scroll_px = scroll_to - scroll_px < SCROLL_STEP ? scroll_to : scroll_px + SCROLL_STEP;
+    else
+        scroll_px = scroll_px - scroll_to < SCROLL_STEP ? scroll_to : scroll_px - SCROLL_STEP;
+    ensure_rows();
+    video_wait_frame();
+    video_set_scroll(scroll_px);
+}
+
+static void move_sel(uint8_t to)
+{
+    uint8_t old = selected;
+    selected = to;
+    redraw_tile(old);
+    redraw_tile(to);
+    scroll_target();
+    draw_bars();
 }
 
 /* The rescan has finished: swap it in if it differs from the cache, keeping the same item selected. */
-static uint8_t finish_scan(uint8_t sel)
+static void finish_scan(void)
 {
+    uint8_t sel = selected;
     if (memcmp(&cur, &nxt, sizeof cur)) {
         static char title[LFN_SHOW + 1];
         static char file[13];
@@ -340,11 +376,12 @@ static uint8_t finish_scan(uint8_t sel)
             }
         idx_save();
     }
-    return sel;
+    selected = sel;
 }
 
-static void launch(uint8_t sel)
+static void launch(void)
 {
+    uint8_t sel = selected;
     static char cmd[13 + 4 + 1];
     struct entry *e = &cur.entries[sel];
     /* The cache can be out of date: make sure it is really there. If not, rescan instead. */
@@ -367,16 +404,8 @@ static void launch(uint8_t sel)
     keys_take_over();
 }
 
-static void show_sel(uint8_t sel)
-{
-    uint8_t row = sel / GRID_COLS;
-    if (!tile_visible(sel))
-        top_row = row >= GRID_ROWS ? row - GRID_ROWS + 1 : 0;
-}
-
 void main(void)
 {
-    uint8_t sel = 0;
     uint16_t k, last = 0xffff;
     esx_f_getcwd(home);
     idx_load();   /* the last known list, drawn at once... */
@@ -387,39 +416,44 @@ void main(void)
     intrinsic_di();
     video_init();
     keys_take_over();
-    draw(sel);
+    draw_all();
     for (;;) {
         if (scanning) {
             scan_step();
             if (!scanning) {
-                sel = finish_scan(sel);
-                show_sel(sel);
-                draw(sel);
+                finish_scan();
+                draw_all();
             }
         }
         k = ext_keys();
         if (k != last) { /* act on a key going down, not on it being held */
             last = k;
-            if ((k & K_UP) && sel >= GRID_COLS)
-                move_sel(&sel, sel - GRID_COLS);
-            else if ((k & K_DOWN) && sel + GRID_COLS < cur.count)
-                move_sel(&sel, sel + GRID_COLS);
-            else if ((k & K_DOWN) && sel / GRID_COLS < (cur.count - 1) / GRID_COLS)
-                move_sel(&sel, cur.count - 1); /* short last row */
-            else if ((k & K_LEFT) && sel > 0)
-                move_sel(&sel, sel - 1);
-            else if ((k & K_RIGHT) && sel + 1 < cur.count)
-                move_sel(&sel, sel + 1);
+            if ((k & K_UP) && selected >= GRID_COLS)
+                move_sel(selected - GRID_COLS);
+            else if ((k & K_DOWN) && selected + GRID_COLS < cur.count)
+                move_sel(selected + GRID_COLS);
+            else if ((k & K_DOWN) && selected / GRID_COLS < (cur.count - 1) / GRID_COLS)
+                move_sel(cur.count - 1); /* short last row */
+            else if ((k & K_LEFT) && selected > 0)
+                move_sel(selected - 1);
+            else if ((k & K_RIGHT) && selected + 1 < cur.count)
+                move_sel(selected + 1);
             else if ((k & K_BREAK) && !scanning) { /* force a rescan */
                 scan_begin();
-                draw(sel);
+                draw_bars();
             }
         }
+        if (scroll_px != scroll_to)
+            scroll_step();
         if (cur.count && in_inkey() == 13) {
-            launch(sel);
-            draw(sel);
+            launch();
+            draw_all();
             if (!scanning)
-                tm_text(2, 27, "launch failed", T_HILITE, 13);
+            {
+                tm_target(1);
+                tm_text(2, 3, "launch failed", T_HILITE, 13);
+                tm_target(0);
+            }
         }
     }
 }

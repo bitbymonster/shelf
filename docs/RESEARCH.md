@@ -180,3 +180,42 @@ sprites of 16x16; at 4bpp that is 12 patterns (1.5 KB), so about 10 thumbnails o
 which is fewer than the 12 tiles in view. The upside is a 16-colour palette per sprite (palette offset),
 which suits per-game art. Drawing thumbnails straight into Layer 2 has no count limit but shares one
 256-colour palette. Decide when there are images to look at.
+
+## 10. Copper: fixed header and footer, smooth scroll (round 5)
+
+Proved in JNext: the header and footer stay put while 8 px/frame scrolling moves the grid.
+
+**Design (src/video.c).** Content is a 256-line ring in Layer 2 and the tilemap; grid row r lives at ring
+lines (r % 4) * 64, so four rows fill it and a row is drawn before it scrolls into view and not
+touched while visible (src/main.c `ensure_rows`). A scroll is just two Y offsets (NR $17, NR $31).
+Every frame the Copper runs this list (restart at (0,0), NR $62 = $C0):
+
+| line | writes |
+|---|---|
+| 0 | NR $6E = header map, NR $31 = 0 |
+| 16 | NR $6E = content map, NR $17 = NR $31 = scroll - 16 (patched each frame) |
+| 208 | NR $6E = header map, NR $31 = 64 |
+
+- **Why a second tilemap.** My first try put the header text in spare rows of the content map. It
+  showed up again at the top of the content, because every ring row scrolls through the view. The
+  header/footer text therefore has its own 4-row map at $5800 (inside the ULA attribute area, which is
+  unused with the ULA off), switched in by NR $6E.
+- **Bars are sprites.** Three 16x16 solid sprites at 8x width cover 320 px, for the header and again for
+  the footer. Layer order USL (NR $15) puts the tilemap text over the sprite bars over Layer 2.
+  Sprite (x,y) = Layer 2 (x,y) with "sprites over border" (NR $15 bit 1); clip NR $19 = 0,159,0,223.
+- **NR $64 = 32** makes vertical line 0 the first row of the 320x256 area, so the Copper's WAIT values
+  are screen lines whatever the video timing (50/60 Hz). Takes up to a frame to apply.
+- **Frame sync.** Patch the two scroll values after the Copper's last wait: poll NR $1E/$1F until the
+  line is past 240, then write NR $61/$60.
+- Copper instruction words: WAIT = 1 | hpos[6] | vpos[9]; MOVE = 0 | reg[7] | value[8]; fed as bytes
+  high first through NR $60.
+- Layer 2/tilemap/sprites are put back (Copper off first) before launching: confirmed, the launched
+  test program owns the whole screen.
+
+**Not verified on hardware:** that NR $6E is honoured mid-frame (JNext does), and whether the change at
+hpos 0 of a line lands before that line's first fetch (JNext shows no glitch). If hardware shows a
+one-line tear at lines 16 or 208, move the WAITs to the end of the line before (vpos-1, high hpos).
+
+**Blitter.** The newest core has one; no documentation here yet. Drawing panels is not slow so far
+(a row is ~600 small memsets at 28 MHz); revisit when real thumbnails (68x34 blits per tile) are drawn.
+Sprite selection frame: later, sprites are free except for the six bar sprites.

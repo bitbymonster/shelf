@@ -1,5 +1,6 @@
 #include <arch/zxn.h>
 #include <string.h>
+#include <z80.h>
 #include "video.h"
 #include "font8x8.h"
 
@@ -9,9 +10,22 @@
 #define NR_L2_XSCROLL 0x16
 #define NR_L2_YSCROLL 0x17
 #define NR_CLIP_L2 0x18
+#define NR_CLIP_SPR 0x19
 #define NR_CLIP_TM 0x1b
 #define NR_CLIP_CTRL 0x1c
 #define NR_TM_YSCROLL 0x31
+#define NR_SPR_SLOT 0x34
+#define NR_SPR_A0 0x35
+#define NR_SPR_A1 0x36
+#define NR_SPR_A2 0x37
+#define NR_SPR_A3 0x38
+#define NR_SPR_A4 0x39
+#define NR_LINE_MSB 0x1e
+#define NR_LINE_LSB 0x1f
+#define NR_COPPER_DATA 0x60
+#define NR_COPPER_ADDR 0x61
+#define NR_COPPER_CTRL 0x62
+#define NR_LINE_OFFSET 0x64
 #define NR_PAL_INDEX 0x40
 #define NR_PAL_VALUE8 0x41
 #define NR_PAL_CTRL 0x43
@@ -35,9 +49,10 @@
  * sit in bank 5 above the ULA screen and the system variables, which stay untouched. */
 #define TM_MAP_ADDR 0x6000
 #define TM_DEFS_ADDR 0x7400
+#define TM_HDR_ADDR 0x5800 /* a second, 4-row map for the header and footer, in the ULA attribute area */
 
 static uint8_t saved[16];
-enum { S_SPEED, S_L2BANK, S_LAYERS, S_ULA, S_DISPLAY1, S_TMCTRL, S_L2CTRL, S_TMMAP, S_TMDEFS, S_TMATTR };
+enum { S_SPEED, S_L2BANK, S_LAYERS, S_ULA, S_DISPLAY1, S_TMCTRL, S_L2CTRL, S_TMMAP, S_TMDEFS, S_TMATTR, S_LINEOFF };
 
 static void pal_set(uint8_t first, const uint8_t *rgb, uint8_t n)
 {
@@ -70,6 +85,110 @@ static void build_tiles(void)
         }
 }
 
+
+/* ---- Copper: header and footer stay put while the rest scrolls ----
+ * Layer 2 and the tilemap each have a Y offset register (NR $17, NR $31) and both wrap at 256 lines.
+ * The content is drawn in a 256-line ring and scrolled by changing those offsets. The Copper rewrites
+ * registers at fixed screen lines, every frame, so the lines in between see different values:
+ *    line 0   tilemap = the small header map, offset 0   header text, map rows 0-1   (lines 0-15)
+ *    line 16  tilemap = the content map; both offsets = scroll                       (the content)
+ *    line 208 tilemap = the header map, offset 64        footer text, map rows 2-3   (lines 16-31)
+ * (A second map is needed because the content map's rows are all scrolled through the content area.)
+ * The coloured bars behind the header and footer text are sprites, which do not scroll at all; the
+ * order USL puts the tilemap's text in front of them, and both in front of Layer 2.
+ * NR $64 = 32 makes "line 0" the first row of the 320x256 area whatever the video timing is. */
+#define HEADER_H 16
+#define FOOTER_Y 208
+#define WAIT(v) (0x8000u | (v)),  /* hpos 0 */
+#define MOVE(r, x) (((r) << 8) | (x)),
+static const uint16_t copper_prog[] = {
+    WAIT(0)
+    MOVE(NR_TM_MAP, TM_HDR_ADDR >> 8)
+    MOVE(NR_TM_YSCROLL, 0)
+    WAIT(HEADER_H)
+    MOVE(NR_TM_MAP, TM_MAP_ADDR >> 8)
+    MOVE(NR_L2_YSCROLL, 0)    /* word 5: patched with the scroll offset */
+    MOVE(NR_TM_YSCROLL, 0)    /* word 6: patched */
+    WAIT(FOOTER_Y)
+    MOVE(NR_TM_MAP, TM_HDR_ADDR >> 8)
+    MOVE(NR_TM_YSCROLL, (16 - FOOTER_Y) & 255) /* footer = tilemap lines 16.. */
+    0x81ffu                   /* wait for line 511: never */
+};
+#define COPPER_PATCH_A 11 /* byte addresses of the two scroll values */
+#define COPPER_PATCH_B 13
+
+static void copper_start(void)
+{
+    uint8_t i;
+    const uint8_t *p = (const uint8_t *)copper_prog;
+    ZXN_WRITE_REG(NR_COPPER_CTRL, 0);
+    ZXN_WRITE_REG(NR_COPPER_ADDR, 0);
+    for (i = 0; i < sizeof copper_prog; i += 2) { /* little-endian words: high byte first */
+        ZXN_WRITE_REG(NR_COPPER_DATA, p[i + 1]);
+        ZXN_WRITE_REG(NR_COPPER_DATA, p[i]);
+    }
+    ZXN_WRITE_REG(NR_COPPER_CTRL, 0xc0); /* run from 0, restart every frame */
+}
+
+void video_set_scroll(uint16_t s)
+{
+    uint8_t off = (uint8_t)(s - HEADER_H);
+    ZXN_WRITE_REG(NR_COPPER_ADDR, COPPER_PATCH_A);
+    ZXN_WRITE_REG(NR_COPPER_DATA, off);
+    ZXN_WRITE_REG(NR_COPPER_ADDR, COPPER_PATCH_B);
+    ZXN_WRITE_REG(NR_COPPER_DATA, off);
+}
+
+static uint16_t raster_line(void)
+{
+    return ((uint16_t)(ZXN_READ_REG(NR_LINE_MSB) & 1) << 8) | ZXN_READ_REG(NR_LINE_LSB);
+}
+
+/* Return once per frame, in the bottom border, after the Copper has run its last wait. */
+void video_wait_frame(void)
+{
+    while (raster_line() >= 240)
+        ;
+    while (raster_line() < 240)
+        ;
+}
+
+/* ---- sprites: just the bars, for now ---- */
+static void sprite(uint8_t n, uint16_t x, uint8_t y, uint8_t pattern)
+{
+    ZXN_WRITE_REG(NR_SPR_SLOT, n);
+    ZXN_WRITE_REG(NR_SPR_A0, (uint8_t)x);
+    ZXN_WRITE_REG(NR_SPR_A1, y);
+    ZXN_WRITE_REG(NR_SPR_A2, (uint8_t)(x >> 8));
+    ZXN_WRITE_REG(NR_SPR_A3, 0xc0 | pattern); /* visible, attribute 4 follows */
+    ZXN_WRITE_REG(NR_SPR_A4, 0x18);           /* 8-bit pattern, 8x wide, 1x tall */
+}
+
+static void sprites_init(void)
+{
+    static uint8_t solid[256];
+    uint8_t i;
+    memset(solid, 1, sizeof solid); /* palette index 1 everywhere */
+    z80_outp(0x303b, 0);            /* pattern 0 */
+    {
+        uint16_t k;
+        for (k = 0; k < 256; k++)
+            z80_outp(0x5b, solid[k]);
+    }
+    ZXN_WRITE_REG(NR_PAL_CTRL, 0x20); /* sprites, first palette */
+    ZXN_WRITE_REG(NR_PAL_INDEX, 1);
+    ZXN_WRITE_REG(0x41, 0x0d);         /* the bar colour */
+    for (i = 0; i < 3; i++) {
+        sprite(i, i * 128, 0, 0);            /* header: 3 x 128 px */
+        sprite(3 + i, i * 128, FOOTER_Y, 0); /* footer */
+    }
+    ZXN_WRITE_REG(NR_CLIP_CTRL, 0x02);
+    ZXN_WRITE_REG(NR_CLIP_SPR, 0);
+    ZXN_WRITE_REG(NR_CLIP_SPR, 159);
+    ZXN_WRITE_REG(NR_CLIP_SPR, 0);
+    ZXN_WRITE_REG(NR_CLIP_SPR, (uint8_t)(SCR_H - 1));
+}
+
 void video_init(void)
 {
     static const uint8_t tm_ink[4] = {0xff, 0x92, 0xfc, 0x6e}; /* T_WHITE, T_DIM, T_HILITE, T_BAR */
@@ -85,6 +204,7 @@ void video_init(void)
     saved[S_TMMAP] = ZXN_READ_REG(NR_TM_MAP);
     saved[S_TMDEFS] = ZXN_READ_REG(NR_TM_DEFS);
     saved[S_TMATTR] = ZXN_READ_REG(NR_TM_ATTR);
+    saved[S_LINEOFF] = ZXN_READ_REG(NR_LINE_OFFSET);
 
     ZXN_WRITE_REG(NR_CPU_SPEED, 3); /* 28 MHz */
 
@@ -122,17 +242,29 @@ void video_init(void)
     ZXN_WRITE_REG(NR_CLIP_TM, 0);
     ZXN_WRITE_REG(NR_CLIP_TM, (uint8_t)(SCR_H - 1));
 
-    /* sprites over tilemap over Layer 2; ULA off */
-    ZXN_WRITE_REG(NR_LAYERS, 0x08);
+    /* tilemap over sprites over Layer 2 (USL), sprites enabled and allowed over the border area, ULA off */
+    ZXN_WRITE_REG(NR_LAYERS, 0x10 | 0x02 | 0x01);
+    ZXN_WRITE_REG(NR_LINE_OFFSET, 32);
+    sprites_init();
     ZXN_WRITE_REG(NR_ULA_CTRL, saved[S_ULA] | 0x80);
     ZXN_WRITE_REG(NR_DISPLAY1, 0x80); /* Layer 2 on */
 
     l2_rect(0, 0, SCR_W, 255, C_BG);
+    copper_start();
 }
 
 void video_done(void)
 {
+    ZXN_WRITE_REG(NR_COPPER_CTRL, 0); /* stop the Copper before anything else */
     ZXN_WRITE_MMU0(0xff);
+    ZXN_WRITE_REG(NR_L2_YSCROLL, 0);
+    ZXN_WRITE_REG(NR_TM_YSCROLL, 0);
+    ZXN_WRITE_REG(NR_LINE_OFFSET, saved[S_LINEOFF]);
+    ZXN_WRITE_REG(NR_CLIP_CTRL, 0x02);
+    ZXN_WRITE_REG(NR_CLIP_SPR, 0);
+    ZXN_WRITE_REG(NR_CLIP_SPR, 255);
+    ZXN_WRITE_REG(NR_CLIP_SPR, 0);
+    ZXN_WRITE_REG(NR_CLIP_SPR, 191);
     ZXN_WRITE_REG(NR_DISPLAY1, saved[S_DISPLAY1]);
     ZXN_WRITE_REG(NR_TM_CTRL, saved[S_TMCTRL]);
     ZXN_WRITE_REG(NR_TM_MAP, saved[S_TMMAP]);
@@ -159,22 +291,30 @@ void l2_rect(uint16_t x, uint8_t y, uint16_t w, uint8_t h, uint8_t colour)
     ZXN_WRITE_MMU0(0xff);
 }
 
+static uint16_t tm_base = TM_MAP_ADDR;
+
+void tm_target(uint8_t header)
+{
+    tm_base = header ? TM_HDR_ADDR : TM_MAP_ADDR;
+}
+
 void tm_clear(void)
 {
     memset((void *)TM_MAP_ADDR, 0, TM_COLS * 32 * 2);
+    memset((void *)TM_HDR_ADDR, 0, TM_COLS * 4 * 2);
 }
 
 void tm_clear_rect(uint8_t col, uint8_t row, uint8_t w, uint8_t h)
 {
     while (h--) {
-        memset((void *)(TM_MAP_ADDR + (uint16_t)row * (TM_COLS * 2) + col * 2), 0, w * 2);
+        memset((void *)(tm_base + (uint16_t)row * (TM_COLS * 2) + col * 2), 0, w * 2);
         row++;
     }
 }
 
 void tm_text(uint8_t col, uint8_t row, const char *s, uint8_t group, uint8_t maxlen)
 {
-    uint8_t *p = (uint8_t *)(TM_MAP_ADDR + (uint16_t)row * (TM_COLS * 2) + col * 2);
+    uint8_t *p = (uint8_t *)(tm_base + (uint16_t)row * (TM_COLS * 2) + col * 2);
     uint8_t c;
     while (maxlen-- && (c = (uint8_t)*s++)) {
         if (c < 32 || c > 127)
