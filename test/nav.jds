@@ -1,0 +1,24 @@
+on frame when FRAME == 700 do
+    press "ext:down"
+end
+on frame when FRAME == 710 do
+    release "ext:down"
+end
+on frame when FRAME == 730 do
+    press "ext:down"
+end
+on frame when FRAME == 740 do
+    release "ext:down"
+end
+on frame when FRAME == 800 do
+    screenshot "build/nav1.png"
+end
+on frame when FRAME == 810 do
+    press "ENTER" for 3
+end
+on frame when FRAME == 900 do
+    screenshot "build/nav2.png"
+end
+on frame when FRAME == 920 do
+    exit 0
+end

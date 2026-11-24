@@ -93,3 +93,28 @@ and not checked against the real `.run`.**
 3. Cost of `F_READDIR` per entry on a real SD card (decides whether a cached index is even needed
    for small libraries, though it surely is for large ones).
 4. Does `.run` find files outside the cwd without PATH set up? (Shelf can always pass full paths.)
+
+## 7. Round 2 findings (long names, subdirectories, keys)
+
+- **Long names:** `F_OPENDIR` access mode `$18` (LFN and short) makes `F_READDIR` return
+  `attr, long name\0, short name\0, time, date, size`. Shelf shows the long name (as the Browser
+  does) and launches by the 8.3 name, which never needs quoting. `ESX_DIR_USE_LFN` in z88dk is
+  not used; the raw mode byte is.
+- **Subdirectories:** breadth-first scan of a queue of directories (short paths, depth <= 4,
+  <= 24 directories, <= 64 entries for now). A directory's handle is closed before moving on,
+  so few handles are open at once.
+- **Launching from a subdirectory:** `F_CHDIR` to the file's directory, then `run NAME`
+  (`.run` always looks in the current directory first). JNext's stub cannot show this: it
+  has no short names for long host names and resolves `run` against the loaded NEX's folder,
+  so launching from a subfolder fails there; the root works. **Needs hardware.**
+- **shelf.nex** is left out of the list by name wherever it is found.
+- **Extended keys:** NR `$B0` bits 7..0 = `;` `"` `,` `.` UP DOWN LEFT RIGHT; NR `$B1` bits 7..0 =
+  DELETE EDIT BREAK INV-VIDEO TRUE-VIDEO GRAPH CAPS-LOCK EXTEND (active high; from the FPGA's
+  `zxnext.vhd`). Setting NR `$68` bit 4 stops these keys also pressing classic matrix keys
+  (checked in JNext: with it set, DOWN reads `ext=0004` and `in_inkey()` stays 0), so letters
+  are free for filtering. Shelf restores NR `$68` before launching.
+- **Interrupts:** Shelf runs with interrupts off while it polls and turns them on before
+  `M_EXECCMD`. (On hardware this also keeps the ROM's keyboard scan from running.)
+- **Testing in JNext:** `test/nav.jds` drives it with `press "ext:down"`; scripts need ~700
+  frames before the NEX is up, and a screenshot in the same rule as `exit` is discarded.
+  Run `make test/games/BORDER.NEX` first (it also creates the fixtures).

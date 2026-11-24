@@ -22,3 +22,5 @@ clean:
 test/games/BORDER.NEX: test/border.c | build
 	$(Z88DK)/bin/zcc $(CFLAGS) $< -o build/border -create-app
 	mkdir -p test/games && cp build/border.nex $@
+	mkdir -p "test/games/Sub Folder/Deeper" && cp build/border.nex "test/games/Sub Folder/A Very Long Game Title.nex" && cp build/border.nex "test/games/Sub Folder/Deeper/Second Game.nex"
+	cp build/shelf.nex test/games/shelf.nex 2>/dev/null || true
