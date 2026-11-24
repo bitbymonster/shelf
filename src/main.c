@@ -15,6 +15,7 @@
 #include <arch/zxn.h>
 #include <arch/zxn/esxdos.h>
 #include <input.h>
+#include <z80.h>
 #include <intrinsic.h>
 #include <stdio.h>
 #include <ctype.h>
@@ -1161,8 +1162,21 @@ static uint16_t imp_pick(uint16_t first_pos)
 #define TILE_CHARS 17 /* text columns inside a tile */
 #define SCROLL_STEP 8 /* pixels per frame */
 
-static uint16_t scroll_px, scroll_to;
-static uint16_t drawn[4]; /* which grid row each ring slot holds; NONE16 = none */
+/* Realtime state. The interrupt (rt_tick, once per frame) owns scroll_px and the frame's position and
+ * reads scroll_to and the targets; the main loop (drawing, the card) writes the latter through publish(). */
+static uint16_t scroll_want;                /* main's own idea of where the grid should be */
+static volatile uint16_t scroll_px, scroll_to;
+static volatile uint16_t drawn[4];          /* which grid row each ring slot holds; NONE16 = none */
+static volatile int16_t tgt_x, tgt_y;       /* the selected cell, in grid coordinates */
+static volatile uint8_t tgt_show;
+static volatile int16_t frame_vx, frame_vy; /* where the selection frame is now (eased towards the target) */
+static volatile uint16_t frame_lx = 0xffff, frame_ly, frame_lp; /* what the sprites were last placed for */
+static volatile uint8_t rt_on;              /* is the interrupt running? */
+static volatile uint16_t keys_new;          /* extended keys that went down since the main loop last looked */
+static volatile uint8_t chq[8], chq_r, chq_w; /* typed characters */
+static uint8_t frame_ticks, frame_phase;
+extern void isr_start(void);
+extern void isr_stop(void);
 
 /* A favourite wears a small star badge in the top right of its picture. The picture is drawn over
  * the badge's place, so this is called after the picture, whichever way it got there. */
@@ -1233,6 +1247,7 @@ static void draw_row(uint16_t r)
 {
     uint8_t slot = r & 3;
     uint16_t i;
+    drawn[slot] = NONE16; /* the interrupt must not scroll to it while it is half drawn */
     l2_rect(0, slot * CELL_H, SCR_W, CELL_H, C_BG);
     tm_clear_rect(0, slot * 8, TM_COLS, 8);
     for (i = r * GRID_COLS; i < r * GRID_COLS + GRID_COLS && i < view_count; i++)
@@ -1240,13 +1255,47 @@ static void draw_row(uint16_t r)
     drawn[slot] = r;
 }
 
-/* Make sure every row that is (even partly) in view at the current scroll is in the ring. */
-static void ensure_rows(void)
+/* Draw the rows that the scroll position `px` shows, where there is a free slot to draw them in: a
+ * slot still holding a row that is on screen is left alone (the scroll is a whole number of rows
+ * away from freeing it, and the interrupt does not scroll on until the rows are there). */
+static uint8_t row_shown(uint16_t row, uint16_t px)
 {
-    uint16_t r, last = (scroll_px + VIEW_H - 1) / CELL_H;
-    for (r = scroll_px / CELL_H; r <= last; r++)
-        if (drawn[r & 3] != r)
-            draw_row(r);
+    return row >= px / CELL_H && row <= (px + VIEW_H - 1) / CELL_H;
+}
+
+static void rows_for(uint16_t px)
+{
+    uint16_t r, last = (px + VIEW_H - 1) / CELL_H, old;
+    uint8_t slot;
+    for (r = px / CELL_H; r <= last; r++) {
+        slot = r & 3;
+        if (drawn[slot] == r)
+            continue;
+        old = drawn[slot];
+        drawn[slot] = NONE16;
+        if (old != NONE16 && row_shown(old, scroll_px)) { /* still on screen: not yet */
+            drawn[slot] = old;
+            continue;
+        }
+        draw_row(r);
+    }
+}
+
+static uint16_t next_px(uint16_t px, uint16_t to)
+{
+    if (px < to)
+        return to - px < SCROLL_STEP ? to : px + SCROLL_STEP;
+    return px - to < SCROLL_STEP ? to : px - SCROLL_STEP;
+}
+
+/* The main loop's part of scrolling: have the rows for the next step drawn. If the card or the
+ * drawing is slow the scroll waits at a row boundary, but nothing else does. */
+static void pump_rows(void)
+{
+    uint16_t px = scroll_px, to = scroll_to;
+    rows_for(px);
+    if (px != to)
+        rows_for(next_px(px, to));
 }
 
 /* One thumbnail per call: the first visible tile that has a picture and does not show it yet. */
@@ -1338,75 +1387,168 @@ static void draw_bars(void)
     tm_target(0);
 }
 
-/* Scroll so that the selected row is in view, and draw everything from scratch, no animation. */
+/* Scroll so that the selected row is in view (publish() hands the result to the interrupt). */
 static void scroll_target(void)
 {
-    uint16_t row = selected / GRID_COLS, top = scroll_to / CELL_H;
+    uint16_t row = selected / GRID_COLS, top = scroll_want / CELL_H;
     if (row < top)
-        scroll_to = row * CELL_H;
+        scroll_want = row * CELL_H;
     else if (row >= top + GRID_ROWS)
-        scroll_to = (row - GRID_ROWS + 1) * CELL_H;
+        scroll_want = (row - GRID_ROWS + 1) * CELL_H;
 }
 
-/* The selection frame slides to the selected tile instead of jumping. Its position is kept in grid
- * coordinates (so it scrolls with the grid, exactly) and eased towards the selected cell. */
-static int16_t frame_vx, frame_vy;
-static uint8_t frame_phase, frame_ticks;
-
-static void ease(int16_t *v, int16_t t)
+/* Give the interrupt its targets: the scroll position and the selected cell. */
+static void publish(void)
 {
-    int16_t d = t - *v, s = d / 3;
+    int16_t x = (selected % GRID_COLS) * CELL_W, y = (int16_t)(selected / GRID_COLS) * CELL_H;
+    uint8_t show = view_count != 0, en = rt_on;
+    intrinsic_di();
+    tgt_x = x;
+    tgt_y = y;
+    tgt_show = show;
+    scroll_to = scroll_want;
+    if (en)
+        intrinsic_ei();
+}
+
+/* The realtime half, called from the interrupt once per frame: keys, the scroll and the selection
+ * frame. It touches registers and the Copper, never Layer 2 or the card, and leaves the NextReg
+ * select as it found it, because the main loop may be in the middle of a register write. */
+static uint16_t keys_last;
+static uint8_t chr_last;
+
+/* The first typed character held down, from the keyboard matrix (the library's in_inkey crashes in an
+ * interrupt). Letters, digits, space and ENTER; nothing while SYMBOL SHIFT is down. */
+static uint8_t scan_key(void)
+{
+    static const uint8_t keys[8][5] = {
+        {0, 'z', 'x', 'c', 'v'}, {'a', 's', 'd', 'f', 'g'}, {'q', 'w', 'e', 'r', 't'}, {'1', '2', '3', '4', '5'},
+        {'0', '9', '8', '7', '6'}, {'p', 'o', 'i', 'u', 'y'}, {13, 'l', 'k', 'j', 'h'}, {' ', 0, 'm', 'n', 'b'}};
+    uint8_t row, bit, v;
+    if (!(z80_inp(0x7ffe) & 2))
+        return 0;
+    for (row = 0; row < 8; row++) {
+        v = ~z80_inp(((uint16_t)(uint8_t)~(1 << row) << 8) | 0xfe);
+        for (bit = 0; bit < 5; bit++)
+            if ((v & (1 << bit)) && keys[row][bit])
+                return keys[row][bit];
+    }
+    return 0;
+}
+
+static void rt_scroll(void)
+{
+    uint16_t px = scroll_px, to = scroll_to, nx, r, last;
+    if (px != to) {
+        nx = next_px(px, to);
+        last = (nx + VIEW_H - 1) / CELL_H;
+        for (r = nx / CELL_H; r <= last; r++)
+            if (drawn[r & 3] != r)
+                return; /* not drawn yet: wait here, the main loop is on it */
+        scroll_px = px = nx;
+    }
+}
+
+static int16_t ease(int16_t v, int16_t t)
+{
+    int16_t d = t - v, s = d / 3;
     if (d && !s)
         s = d > 0 ? 1 : -1;
-    *v += s;
+    return v + s;
 }
 
-static void frame_place(void)
+void rt_tick(void)
 {
-    if (view_count)
-        video_frame(frame_vx, GRID_TOP + frame_vy - (int16_t)scroll_px);
-    else
-        video_frame_hide();
-}
-
-static void frame_snap(void)
-{
-    frame_vx = (selected % GRID_COLS) * CELL_W;
-    frame_vy = (int16_t)(selected / GRID_COLS) * CELL_H;
-    frame_place();
-}
-
-static void frame_update(void)
-{
-    ease(&frame_vx, (selected % GRID_COLS) * CELL_W);
-    ease(&frame_vy, (int16_t)(selected / GRID_COLS) * CELL_H);
+    uint8_t sel = z80_inp(0x243b), c;
+    uint16_t k = ext_keys();
+    int16_t vx, vy;
+    keys_new |= k & ~keys_last;
+    keys_last = k;
+    c = scan_key();
+    if (c != chr_last) {
+        chr_last = c;
+        if (c && ((chq_w + 1) & 7) != chq_r) {
+            chq[chq_w] = c;
+            chq_w = (chq_w + 1) & 7;
+        }
+    }
+    rt_scroll();
+    video_set_scroll(scroll_px);
+    vx = frame_vx = ease(frame_vx, tgt_x);
+    vy = frame_vy = ease(frame_vy, tgt_y);
     if (!(frame_ticks++ & 3))
         video_frame_colour(frame_phase++);
-    frame_place();
+    if (!tgt_show) {
+        if (frame_lx != 0xfffe) {
+            video_frame_hide();
+            frame_lx = 0xfffe;
+        }
+    } else if (vx != (int16_t)frame_lx || vy != (int16_t)frame_ly || scroll_px != frame_lp) {
+        video_frame(vx, GRID_TOP + vy - (int16_t)scroll_px);
+        frame_lx = vx;
+        frame_ly = vy;
+        frame_lp = scroll_px;
+    }
+    z80_outp(0x243b, sel);
+}
+
+/* Main-loop side of the key and character queues. */
+static uint16_t take_keys(void)
+{
+    uint16_t k;
+    intrinsic_di();
+    k = keys_new;
+    keys_new = 0;
+    if (rt_on)
+        intrinsic_ei();
+    return k;
+}
+
+static uint8_t take_char(void)
+{
+    uint8_t c = 0;
+    if (chq_r != chq_w) {
+        c = chq[chq_r];
+        chq_r = (chq_r + 1) & 7;
+    }
+    return c;
+}
+
+static void rt_start(void)
+{
+    frame_lx = 0xffff; /* place the sprites again */
+    chr_last = scan_key(); /* a key still held from before (the ENTER that started us) is not a press */
+    keys_last = ext_keys();
+    keys_new = 0;
+    rt_on = 1;
+    isr_start();
+}
+
+static void rt_stop(void)
+{
+    isr_stop();
+    rt_on = 0;
 }
 
 static void draw_all(void)
 {
-    memset(drawn, 0xff, sizeof drawn);
-    scroll_to = 0;
+    uint16_t r, last;
+    uint8_t en = rt_on;
+    memset((void *)drawn, 0xff, sizeof drawn);
+    scroll_want = 0;
     scroll_target();
-    scroll_px = scroll_to;
-    ensure_rows();
+    intrinsic_di();
+    scroll_px = scroll_to = scroll_want;
+    frame_vx = tgt_x = (selected % GRID_COLS) * CELL_W;
+    frame_vy = tgt_y = (int16_t)(selected / GRID_COLS) * CELL_H;
+    tgt_show = view_count != 0;
+    frame_lx = 0xffff;
+    if (en)
+        intrinsic_ei();
+    last = (scroll_want + VIEW_H - 1) / CELL_H;
+    for (r = scroll_want / CELL_H; r <= last; r++)
+        draw_row(r);
     draw_bars();
-    video_set_scroll(scroll_px);
-    frame_snap();
-}
-
-static void scroll_step(void)
-{
-    if (scroll_px < scroll_to)
-        scroll_px = scroll_to - scroll_px < SCROLL_STEP ? scroll_to : scroll_px + SCROLL_STEP;
-    else
-        scroll_px = scroll_px - scroll_to < SCROLL_STEP ? scroll_to : scroll_px - SCROLL_STEP;
-    ensure_rows();
-    video_wait_frame();
-    video_set_scroll(scroll_px);
-    frame_update();
 }
 
 static void move_sel(uint16_t to)
@@ -1416,6 +1558,7 @@ static void move_sel(uint16_t to)
     redraw_tile(old);
     redraw_tile(to);
     scroll_target();
+    publish();
     draw_bars();
 }
 
@@ -1489,6 +1632,7 @@ static void launch(void)
     imp_abort();
     if (art_fh != 0xff)
         esx_f_close(art_fh);
+    rt_stop(); /* the ROM's interrupt is about to come back */
     far_done();
     video_done();
     keys_give_back();
@@ -1503,6 +1647,7 @@ static void launch(void)
     video_init();
     keys_take_over();
     art_open(); /* it was closed for the handover */
+    rt_start();
 }
 
 /* EXTEND: toggle the selected game as a favourite. It moves to (or from) the pinned block at the top;
@@ -1553,8 +1698,8 @@ static void refresh_view(uint8_t resort)
 
 void main(void)
 {
-    uint16_t k, last = 0, pressed;
-    uint8_t c, last_c = 0;
+    uint16_t pressed;
+    uint8_t c;
     esx_f_getcwd(home);
     far_init();
     /* Shelf polls; with the ROM's interrupt running, a key press makes it scan the keyboard and
@@ -1565,6 +1710,7 @@ void main(void)
     keys_take_over();
     scan_begin();
     draw_all();   /* an empty shell while the cache loads... */
+    rt_start();  /* from here the keys, the scroll and the selection frame run from the interrupt */
     idx_load();   /* ...then the last known list, drawn at once... */
     state_load();
     art_open();
@@ -1579,9 +1725,7 @@ void main(void)
                 draw_all();
             }
         }
-        k = ext_keys();
-        pressed = k & ~last; /* act on a key going down, not on it being held */
-        last = k;
+        pressed = take_keys(); /* keys that went down since last time */
         if ((pressed & K_UP) && selected >= GRID_COLS)
             move_sel(selected - GRID_COLS);
         if (pressed & K_DOWN) {
@@ -1618,15 +1762,10 @@ void main(void)
                 draw_bars();
             }
         }
-        if (scroll_px != scroll_to)
-            scroll_step();
-        else if (video_tick())
-            frame_update();
+        pump_rows();
         art_pump();
         imp_work();
-        c = in_inkey(); /* typing: letters and digits build the filter, ENTER launches */
-        if (c != last_c) {
-            last_c = c;
+        while ((c = take_char()) != 0) { /* typing: letters and digits build the filter, ENTER launches */
             if (c == 13 && view_count) {
                 launch();
                 draw_all();

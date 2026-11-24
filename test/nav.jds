@@ -10,7 +10,7 @@ end
 on frame when FRAME == 740 do
     release "ext:down"
 end
-on frame when FRAME == 800 do
+on frame when FRAME == 790 do
     screenshot "build/nav1.png"
 end
 on frame when FRAME == 810 do

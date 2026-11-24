@@ -3,7 +3,7 @@
  *
  *   $0000-$3fff  ROM (esxDOS calls); MMU0 is borrowed briefly to draw into Layer 2 (video.c)
  *   $4000-$7fff  bank 5: the importer's buffers ($4000-$57ff, the ULA bitmap is unused), the header map
- *                ($5800), the grid's tilemap ($6000), the tile patterns ($7400)
+ *                ($5800), the frame interrupt's vector table ($5B00-$5C00, jump at $5C5C), the grid's tilemap ($6000), the tile patterns ($7400)
  *   $8000-$dfff  the program: code, data, the stack down from $dff0
  *   $e000-$ffff  the window: one of the pages below (far_map)
  *

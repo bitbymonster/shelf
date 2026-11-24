@@ -113,8 +113,8 @@ and not checked against the real `.run`.**
   `zxnext.vhd`). Setting NR `$68` bit 4 stops these keys also pressing classic matrix keys
   (checked in JNext: with it set, DOWN reads `ext=0004` and `in_inkey()` stays 0), so letters
   are free for filtering. Shelf restores NR `$68` before launching.
-- **Interrupts:** Shelf runs with interrupts off while it polls and turns them on before
-  `M_EXECCMD`. (On hardware this also keeps the ROM's keyboard scan from running.)
+- **Interrupts:** see §17: Shelf runs its own IM2 frame interrupt (keys, scroll, selection frame) and
+  puts the ROM's IM1 back before `M_EXECCMD`.
 - **Testing in JNext:** `test/nav.jds` drives it with `press "ext:down"`; scripts need ~700
   frames before the NEX is up, and a screenshot in the same rule as `exit` is discarded.
   Run `make test/games/BORDER.NEX` first (it also creates the fixtures).
@@ -155,7 +155,7 @@ Limits: 64 entries, 24 folders; the cache is a fixed 4 KB block, so growing thos
 **Layers.** Priority `SUL` (NR $15 = %010 in bits 4:2): sprites over tilemap over Layer 2. ULA output
 is off (NR $68 bit 7). Layer 2 is 320x256x8 (NR $70 = $10) from 16K bank 9 (NR $12) and is clipped
 to 224 lines. In that mode memory is by column: pixel (x,y) is byte x*256+y, so a panel is one
-`memset` per column; reached by paging into MMU0 (NR $50) with interrupts off, $FF puts the ROM back.
+`memset` per column; reached by paging into MMU0 (NR $50); $FF puts the ROM back. (The frame interrupt, §17, runs from $8000+ and never touches MMU0, so drawing needs no `di`.)
 The tilemap is 80x32 (NR $6B = $C0), 2 bytes/cell, 4bpp tiles built at start from the z88dk system
 font (pixel 1 = ink, 0 = transparent, palette group chosen by the attribute's high nibble for colour).
 Map at $6000, tile definitions at $7400 (both bank 5, clear of the ULA screen and system variables
@@ -396,8 +396,36 @@ with an `mkart.py` atlas) all still pass.
 - **Never delay the scroll for the card.** A tile whose picture has not been read yet is drawn as a
   placeholder (the tint it already has) and filled in when the read finishes. The scroll already works
   this way for pictures; the row-draw itself (panels and text) must stay fast and card-free.
-- **Realtime in the interrupt, background in the main loop.** Interrupt: key polling, selection state,
-  the frame sprite's easing, the scroll step and the Copper patch (only NextReg writes; no esxDOS, no
-  MMU0, save and restore the selected NextReg, and the IM2 table and handler must live below $E000 now).
-  Background: card reads, importing, drawing rows and pictures. Scrolling advances only as far as the
-  rows already drawn.
+- **Realtime in the interrupt, background in the main loop.** Done: see §17.
+
+## 17. Realtime split: a frame interrupt, and the main loop as background
+
+**Interrupt (once per frame, `rt_tick` in main.c, entered through `src/isr.asm`).**
+- Keys: reads the extended keys (edge-detected, OR-ed into `keys_new`) and the keyboard matrix
+  (`scan_key`, first letter/digit/space/ENTER held, pushed into an 8-entry queue). A key pressed while
+  the main loop is busy (sorting, scanning, reading the card) is no longer lost. `in_inkey()` from the
+  library crashes in an interrupt under JNext, hence the own scan; the keys held when it starts (the
+  ENTER that launched Shelf) are not presses.
+- Scroll: steps `scroll_px` towards `scroll_to` by 8 a frame and patches the Copper, but only as far as
+  the rows already drawn (`drawn[]`); otherwise it waits at that row boundary.
+- Selection frame: eased towards the selected cell, sprites moved only when something changed, colour
+  pulse.
+- It touches only NextRegs, the Copper and sprites; no esxDOS, no Layer 2, no MMU0 (so the main loop's
+  Layer 2 drawing needs no `di`), no banked window. It saves and restores the NextReg select register
+  (port $243B), since the main loop may be between selecting a register and writing it.
+
+**Main loop** (background): scanning, sorting, the card, importing, thumbnails and drawing rows.
+`pump_rows()` draws the rows for the current and next scroll position, into a free ring slot only (a slot
+whose row is still on screen is left alone; a row being drawn is marked `NONE16` first so the interrupt
+cannot scroll to it half-drawn). Shared state is published with a short `di`/`ei` (`publish()`,
+`take_keys()`); `scroll_px`, `drawn[]`, the frame targets are `volatile`.
+
+**IM2 set-up.** Classic IM2: I = $5B, a 257-byte table of $5C at $5B00-$5C00, `jp isr_entry` at $5C5C
+(ULA bitmap area, unused: ULA output is off; $5B00-$5CFF is not used by the header map, which ends at
+$5A80, or by the importer). (The Next's hardware IM2 mode, NR $C0 bit 0, would need only a 32-byte table; the first attempt at it failed, but for a reason that turned out to be elsewhere (`in_inkey`), and it was not retried: classic IM2 needs nothing from the core.) `isr_stop` puts IM1 and the old I back
+before a handover.
+
+**Verified in JNext:** typing, navigation, scrolling and the frame with 15 and with 1000 games (the
+frame and scroll keep moving while a sort runs); the stack stays within about 150 bytes of its top.
+**Not verified on hardware:** esxDOS calls with a user IM2 interrupt running, scroll at a row boundary when
+a row takes more than a frame to draw.
