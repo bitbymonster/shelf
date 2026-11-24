@@ -19,9 +19,9 @@
 #include "video.h"
 
 #define MAX_ENTRIES 64
-#define MAX_DIRS 24
+#define MAX_DIRS 16
 #define MAX_DEPTH 4
-#define SHORT_PATH_MAX 48 /* a directory's path made of 8.3 names, "A/B~1/C" */
+#define SHORT_PATH_MAX 32 /* a directory's path made of 8.3 names, "A/B~1/C" */
 #define LFN_SHOW 30       /* columns of the long name the 32-column screen has room for */
 
 /* ---- extended keys (NextReg 0xB0/0xB1, active high) ---- */
@@ -63,6 +63,7 @@ struct entry {
     char title[LFN_SHOW + 1];       /* long name, for display (".nex" removed) */
     char file[13];                  /* 8.3 name, what is launched */
     uint8_t dir;                    /* index into dirs[] */
+    uint16_t stime, sdate;          /* time and date of a .bmp beside it with the same name; 0, 0 = none */
 };
 
 /* Everything the scan finds. Two copies exist: `cur` is what is on screen (loaded from the cache
@@ -82,11 +83,11 @@ static uint8_t scan_pos, scanning;
 static uint8_t ebuf[1 + 261 + 13 + 8 + 4];
 #define OPENDIR_LFN_AND_SHORT 0x18
 
-static uint8_t ends_with_nex(const char *s)
+static uint8_t ends_with(const char *s, const char *ext) /* ext: "nex" */
 {
     size_t n = strlen(s);
-    return n > 4 && s[n - 4] == '.' && (s[n - 3] | 0x20) == 'n' && (s[n - 2] | 0x20) == 'e' &&
-           (s[n - 1] | 0x20) == 'x';
+    return n > 4 && s[n - 4] == '.' && (s[n - 3] | 0x20) == ext[0] && (s[n - 2] | 0x20) == ext[1] &&
+           (s[n - 1] | 0x20) == ext[2];
 }
 
 static void add_dir(struct lib *l, const char *parent, const char *name, uint8_t depth)
@@ -109,26 +110,67 @@ static void add_dir(struct lib *l, const char *parent, const char *name, uint8_t
     l->dir_depth[l->dir_count++] = depth;
 }
 
+/* Pictures seen before the game they belong to (readdir order is arbitrary), for the folder being read. */
+#define MAX_PEND 8
+static struct pend {
+    char stem[LFN_SHOW + 1];
+    uint16_t time, date;
+} pend[MAX_PEND];
+static uint8_t pend_n;
+
+static void set_side(struct entry *e, uint16_t time, uint16_t date)
+{
+    e->stime = time;
+    e->sdate = date;
+}
+
 static void scan_dir(struct lib *l, uint8_t d)
 {
-    uint8_t h = esx_f_opendir_ex(l->dirs[d], OPENDIR_LFN_AND_SHORT);
+    uint8_t h = esx_f_opendir_ex(l->dirs[d], OPENDIR_LFN_AND_SHORT), first = l->count, k;
     if (h == 0xff)
         return;
+    pend_n = 0;
     while (esx_f_readdir(h, ebuf) > 0) {
         const char *lfn = (const char *)ebuf + 1;
         const char *sfn = lfn + strlen(lfn) + 1;
+        const uint8_t *tp = (const uint8_t *)sfn + strlen(sfn) + 1; /* time, date */
+        uint16_t time = tp[0] | (tp[1] << 8), date = tp[2] | (tp[3] << 8);
+        size_t n;
         if (lfn[0] == '.') /* . and .. (and hidden dotfiles) */
             continue;
         if (ebuf[0] & ESX_DIR_A_DIR) {
             add_dir(l, l->dirs[d], sfn, l->dir_depth[d] + 1);
-        } else if (l->count < MAX_ENTRIES && ends_with_nex(lfn) && strcasecmp(sfn, "shelf.nex")) {
+        } else if (l->count < MAX_ENTRIES && ends_with(lfn, "nex") && strcasecmp(sfn, "shelf.nex")) {
             struct entry *e = &l->entries[l->count++];
-            size_t n = strlen(lfn) - 4;
+            n = strlen(lfn) - 4;
             if (n > LFN_SHOW)
                 n = LFN_SHOW;
             memcpy(e->title, lfn, n);
             strcpy(e->file, sfn);
             e->dir = d;
+            for (k = 0; k < pend_n; k++) /* its picture may have been listed first */
+                if (!strcasecmp(pend[k].stem, e->title)) {
+                    set_side(e, pend[k].time, pend[k].date);
+                    break;
+                }
+        } else if (ends_with(lfn, "bmp")) {
+            static char stem[LFN_SHOW + 1];
+            n = strlen(lfn) - 4;
+            if (n > LFN_SHOW)
+                n = LFN_SHOW;
+            memcpy(stem, lfn, n);
+            stem[n] = 0;
+            for (k = first; k < l->count; k++) /* or its game already has */
+                if (!l->entries[k].stime && !l->entries[k].sdate && !strcasecmp(l->entries[k].title, stem)) {
+                    set_side(&l->entries[k], time, date);
+                    break;
+                }
+            if (k == l->count && pend_n < MAX_PEND) {
+                strcpy(pend[pend_n].stem, stem);
+                pend[pend_n].time = time;
+                pend[pend_n].date = date;
+                pend_n++;
+            }
         }
     }
     esx_f_closedir(h);
@@ -159,7 +201,7 @@ struct idx_head {
     char magic[4]; /* "SHLF" */
     uint16_t size; /* sizeof(struct lib), so a rebuilt Shelf with a new layout ignores an old file */
 };
-static char home[64]; /* the folder Shelf started in; a failed launch may leave us elsewhere */
+static char home[48]; /* the folder Shelf started in; a failed launch may leave us elsewhere */
 
 static void go_home(void)
 {
@@ -215,17 +257,17 @@ static uint8_t still_there(const struct entry *e)
 /* ---- launch history ----
  * shelf.dat: per-game last-launched and launch count (NEX programs don't return, so there is no
  * play time), plus the sort order. Separate from shelf.idx so a rescan never touches it; written
- * just before a launch, which is when it changes. Keyed by "folder/FILE.NEX" in 8.3 form. */
+ * just before a launch, which is when it changes. Keyed by a 32-bit hash of "folder/FILE.NEX" in
+ * 8.3 form, which keeps a record to 9 bytes (RAM is tight; the strings were 64 each). */
 #define MAX_STATE 64
-#define KEY_MAX 64
 struct rec {
-    char key[KEY_MAX];
+    uint32_t key;
     uint16_t last; /* launch sequence number; 0 = never */
     uint16_t count;
     uint8_t fav; /* 1 = favourite: pinned to the top of the list */
 };
 struct state {
-    char magic[4]; /* "SHLD" */
+    char magic[4]; /* "SHL2" */
     uint16_t seq;
     uint8_t n, sort, rev, pad;
     struct rec recs[MAX_STATE];
@@ -238,21 +280,26 @@ enum { SORT_NAME, SORT_RECENT, SORT_PLAYED, SORT_FOLDER, SORT_N };
 static const char *const sort_names[SORT_N] = {"name", "recent", "most played", "folder"};
 static uint8_t sort_mode, sort_rev;
 
-static void entry_key(const struct entry *e, char *out)
+/* The key of a game: a hash of "folder/FILE.NEX" (djb2, case-folded, never 0). */
+static uint32_t entry_key(const struct entry *e)
 {
-    out[0] = 0;
+    uint32_t h = 5381;
+    const char *p = e->dir ? cur.dirs[e->dir] : "";
     if (e->dir) {
-        strcpy(out, cur.dirs[e->dir]);
-        strcat(out, "/");
+        for (; *p; p++)
+            h = h * 33 + (uint8_t)toupper(*p);
+        h = h * 33 + '/';
     }
-    strcat(out, e->file);
+    for (p = e->file; *p; p++)
+        h = h * 33 + (uint8_t)toupper(*p);
+    return h ? h : 1;
 }
 
-static struct rec *find_rec(const char *key)
+static struct rec *find_rec(uint32_t key)
 {
     uint8_t i;
     for (i = 0; i < st.n; i++)
-        if (!strcmp(st.recs[i].key, key))
+        if (st.recs[i].key == key)
             return &st.recs[i];
     return 0;
 }
@@ -265,7 +312,7 @@ static void state_load(void)
         n = esx_f_read(h, &st, sizeof st);
         esx_f_close(h);
     }
-    if (n != sizeof st || memcmp(st.magic, "SHLD", 4) || st.n > MAX_STATE) {
+    if (n != sizeof st || memcmp(st.magic, "SHL2", 4) || st.n > MAX_STATE) {
         memset(&st, 0, sizeof st);
         return;
     }
@@ -278,7 +325,7 @@ static void state_load(void)
 static void state_save(void)
 {
     uint8_t h;
-    memcpy(st.magic, "SHLD", 4);
+    memcpy(st.magic, "SHL2", 4);
     st.sort = sort_mode;
     st.rev = sort_rev;
     go_home();
@@ -293,10 +340,9 @@ static void state_save(void)
  * goes, but never a favourite. */
 static struct rec *rec_for(const struct entry *e)
 {
-    char key[KEY_MAX];
+    uint32_t key = entry_key(e);
     struct rec *r;
     uint8_t i;
-    entry_key(e, key);
     r = find_rec(key);
     if (r)
         return r;
@@ -311,7 +357,7 @@ static struct rec *rec_for(const struct entry *e)
             r = &st.recs[0]; /* all favourites: the table is full of them, so lose the first */
     }
     memset(r, 0, sizeof *r);
-    strcpy(r->key, key);
+    r->key = key;
     return r;
 }
 
@@ -326,12 +372,10 @@ static void note_launch(const struct entry *e)
 
 static void attach_state(void)
 {
-    char key[KEY_MAX];
     struct rec *r;
     uint8_t i;
     for (i = 0; i < cur.count; i++) {
-        entry_key(&cur.entries[i], key);
-        r = find_rec(key);
+        r = find_rec(entry_key(&cur.entries[i]));
         e_last[i] = r ? r->last : 0;
         e_count[i] = r ? r->count : 0;
         e_fav[i] = r ? r->fav : 0;
@@ -426,21 +470,32 @@ static uint8_t selected_entry(void)
 }
 
 /* ---- thumbnails ----
- * shelf.art (see tools/mkart.py) holds a 72x36 picture per game, stored column by column exactly
- * as Layer 2 wants it, so showing one is a read and 72 small copies. Its table of titles is read
- * once; a picture is read from the card only when its tile is about to be seen. The buffers sit in
- * the ULA bitmap area ($4000-$57FF) - the ULA is off, and the program's own RAM is nearly full. */
+ * shelf.art is the atlas: one 72x36 picture per game, which Shelf reads and, from .bmp files beside
+ * the games, also builds (tools/mkart.py can build one on a PC too). Layout:
+ *     0      "SAR2", u16 count, u8 72, u8 36
+ *     8      ART_MAX titles, 32 bytes each: the game's file name without ".nex", padded with NULs
+ *     3080   ART_MAX stamps, 4 bytes each: time and date of the .bmp the picture came from (0 = unknown)
+ *     3464   ART_MAX pictures of 72*36 bytes, row by row, one byte RRRGGGBB each
+ * The tables have fixed room so an import only appends a picture and then updates the table: the
+ * count is written last, so a reset part-way through just loses that one picture.
+ * Showing a picture is one read; its buffer and the tables live in the ULA bitmap area
+ * ($4000-$57FF) - the ULA is off, and the program's own RAM is nearly full. */
 #define ART_W 72
 #define ART_H 36
 #define ART_BYTES (ART_W * ART_H)
-#define ART_MAX 96
+#define ART_MAX 64
 #define ART_TITLE 32
+#define ART_KEYS_OFF 8UL
+#define ART_STAMPS_OFF (ART_KEYS_OFF + (uint32_t)ART_MAX * ART_TITLE)
+#define ART_DATA_OFF (ART_STAMPS_OFF + (uint32_t)ART_MAX * 4)
 #define ART_THUMB ((uint8_t *)0x4000)             /* 2592 bytes */
-#define ART_KEYS ((char *)0x4a20)                 /* ART_MAX * 32 = 3072 bytes, ends at $5620 */
+#define ART_KEYS ((char *)0x4a20)                 /* ART_MAX * 32 = 2048 bytes, ends at $5220 */
 #define ART_KEY(j) (ART_KEYS + (j) * ART_TITLE)
+#define ART_STAMPS ((uint16_t *)0x5220)           /* ART_MAX * 4 = 256 bytes, ends at $5320 */
+#define IMP_PAL ((uint8_t *)0x5320)          /* importer: 768 bytes, ends at $5620 */
+#define IMP_ACC ((uint16_t *)0x5620)         /* importer: 72 * 3 * 2 = 432 bytes, ends at $57D0 */
 static uint8_t art_fh = 0xff;
 static uint8_t art_count;
-static uint32_t art_data_off;
 static uint8_t art_rec[MAX_ENTRIES];  /* atlas record for each entry of cur, 0xff = none */
 static uint8_t art_done[MAX_ENTRIES]; /* its thumbnail is on screen in the ring */
 
@@ -448,33 +503,364 @@ static void art_open(void)
 {
     uint8_t hd[8];
     go_home();
-    art_fh = esx_f_open("shelf.art", ESX_MODE_R | ESX_MODE_OPEN_EXIST);
+    art_count = 0;
+    memset(ART_KEYS, 0, ART_MAX * ART_TITLE);
+    memset(ART_STAMPS, 0, ART_MAX * 4);
+    art_fh = esx_f_open("shelf.art", ESX_MODE_RW | ESX_MODE_OPEN_EXIST);
     if (art_fh == 0xff)
         return;
-    if (esx_f_read(art_fh, hd, 8) != 8 || memcmp(hd, "SART", 4) || hd[6] != ART_W || hd[7] != ART_H || hd[4] > ART_MAX ||
-        esx_f_read(art_fh, ART_KEYS, hd[4] * ART_TITLE) != hd[4] * ART_TITLE) {
+    if (esx_f_read(art_fh, hd, 8) != 8 || memcmp(hd, "SAR2", 4) || hd[6] != ART_W || hd[7] != ART_H || hd[4] > ART_MAX ||
+        esx_f_read(art_fh, ART_KEYS, hd[4] * ART_TITLE) != hd[4] * ART_TITLE ||
+        (esx_f_seek(art_fh, ART_STAMPS_OFF, ESX_SEEK_SET), esx_f_read(art_fh, ART_STAMPS, hd[4] * 4) != hd[4] * 4)) {
         esx_f_close(art_fh);
         art_fh = 0xff;
+        memset(ART_KEYS, 0, ART_MAX * ART_TITLE);
+        memset(ART_STAMPS, 0, ART_MAX * 4);
         return;
     }
     art_count = hd[4];
-    art_data_off = 8 + (uint32_t)art_count * ART_TITLE;
+}
+
+/* Make an empty atlas, the first time there is something to put in it. */
+static void art_create(void)
+{
+    uint32_t left = ART_DATA_OFF - 8;
+    uint16_t n;
+    go_home();
+    art_fh = esx_f_open("shelf.art", ESX_MODE_RW | ESX_MODE_OPEN_CREAT_TRUNC);
+    if (art_fh == 0xff)
+        return;
+    memcpy(ART_THUMB, "SAR2\0\0\x48\x24", 8); /* 72 = 0x48, 36 = 0x24 */
+    esx_f_write(art_fh, ART_THUMB, 8);
+    memset(ART_THUMB, 0, ART_BYTES);
+    while (left) { /* the tables, zeroed, so the pictures that follow are appended not seeked to */
+        n = left > ART_BYTES ? ART_BYTES : (uint16_t)left;
+        esx_f_write(art_fh, ART_THUMB, n);
+        left -= n;
+    }
+    art_count = 0;
 }
 
 /* Which atlas picture, if any, belongs to each scanned game: by title, ignoring case. */
+static uint8_t imp_bad[MAX_ENTRIES]; /* a .bmp that could not be imported; not tried again this run */
 static void art_attach(void)
 {
     uint8_t i, j;
     memset(art_rec, 0xff, sizeof art_rec);
     memset(art_done, 0, sizeof art_done);
-    if (art_fh == 0xff)
-        return;
+    memset(imp_bad, 0, sizeof imp_bad);
     for (i = 0; i < cur.count; i++)
         for (j = 0; j < art_count; j++)
             if (!strcasecmp(cur.entries[i].title, ART_KEY(j))) {
                 art_rec[i] = j;
                 break;
             }
+}
+
+/* ---- importing .bmp pictures ----
+ * Reads an uncompressed 8-, 24- or 32-bit BMP of any size up to 2048 square, crops the middle 2:1 band,
+ * box-filters it to 72x36 and dithers it to RRRGGGBB (the same as tools/mkart.py). It is done a few
+ * source rows at a time, so the caller can carry on with other things between steps: nothing here
+ * waits for the card for more than one small read or write. Each finished output row goes straight
+ * to the atlas, so no picture-sized buffer is needed. */
+#define IMP_ROWS_PER_STEP 4
+#define IMP_CHUNK 240 /* a multiple of 1, 3 and 4 bytes per pixel */
+static uint8_t imp_active, imp_e, imp_fh = 0xff;
+static uint8_t imp_bpp, imp_topdown, imp_band, imp_rec, imp_new;
+static uint16_t imp_w, imp_h, imp_y0, imp_ch, imp_r, imp_re, imp_rows;
+static uint32_t imp_stride;
+static uint8_t imp_buf[IMP_CHUNK];
+static uint8_t imp_cx[ART_W];     /* source columns that fall in each output column */
+static uint8_t imp_out[ART_W];
+static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+
+static uint16_t u16le(const uint8_t *p) { return p[0] | (p[1] << 8); }
+static uint32_t u32le(const uint8_t *p) { return u16le(p) | ((uint32_t)u16le(p + 2) << 16); }
+
+static void imp_abort(void)
+{
+    if (imp_fh != 0xff)
+        esx_f_close(imp_fh);
+    imp_fh = 0xff;
+    imp_active = 0;
+}
+
+static void imp_fail(void)
+{
+    imp_bad[imp_e] = 1;
+    imp_abort();
+}
+
+/* The 8.3 name of the .bmp beside a game: the folder is read for it, since a long name's short form
+ * cannot be worked out. Only done when a picture is about to be imported. */
+static uint8_t find_sidecar(const struct entry *en, char *out)
+{
+    uint8_t h = esx_f_opendir_ex(cur.dirs[en->dir], OPENDIR_LFN_AND_SHORT), found = 0;
+    static char stem[LFN_SHOW + 1];
+    size_t n;
+    if (h == 0xff)
+        return 0;
+    while (!found && esx_f_readdir(h, ebuf) > 0) {
+        const char *lfn = (const char *)ebuf + 1;
+        if (!(ebuf[0] & ESX_DIR_A_DIR) && ends_with(lfn, "bmp")) {
+            n = strlen(lfn) - 4;
+            if (n > LFN_SHOW)
+                n = LFN_SHOW;
+            memcpy(stem, lfn, n);
+            stem[n] = 0;
+            if (!strcasecmp(stem, en->title)) {
+                strcpy(out, lfn + strlen(lfn) + 1);
+                found = 1;
+            }
+        }
+    }
+    esx_f_closedir(h);
+    return found;
+}
+
+static uint8_t imp_start(uint8_t e)
+{
+    static char path[SHORT_PATH_MAX + 1 + 13];
+    const struct entry *en = &cur.entries[e];
+    uint8_t *b = imp_buf;
+    uint16_t dib, clr, i, n;
+    uint32_t off;
+    int32_t h32;
+    static char sfn[13];
+    imp_e = e;
+    if (!find_sidecar(en, sfn)) {
+        imp_bad[e] = 1;
+        return 0;
+    }
+    path[0] = 0;
+    if (en->dir) {
+        strcpy(path, cur.dirs[en->dir]);
+        strcat(path, "/");
+    }
+    strcat(path, sfn);
+    imp_fh = esx_f_open(path, ESX_MODE_R | ESX_MODE_OPEN_EXIST);
+    if (imp_fh == 0xff) {
+        imp_bad[e] = 1;
+        return 0;
+    }
+    imp_active = 1;
+    if (esx_f_read(imp_fh, b, 54) != 54 || b[0] != 'B' || b[1] != 'M') {
+        imp_fail();
+        return 0;
+    }
+    off = u32le(b + 10);
+    dib = (uint16_t)u32le(b + 14);
+    imp_w = (uint16_t)u32le(b + 18);
+    h32 = (int32_t)u32le(b + 22);
+    imp_bpp = b[28];
+    clr = u16le(b + 46);
+    imp_topdown = h32 < 0;
+    imp_h = (uint16_t)(h32 < 0 ? -h32 : h32);
+    if (dib < 40 || u32le(b + 30) > 3 || u32le(b + 30) == 1 || u32le(b + 30) == 2 || (imp_bpp != 8 && imp_bpp != 24 && imp_bpp != 32) ||
+        imp_w < 8 || imp_w > 2048 || imp_h < 8 || imp_h > 2048) {
+        imp_fail();
+        return 0;
+    }
+    if (imp_bpp == 8) { /* palette: B,G,R,0 quads after the headers */
+        n = clr ? clr : 256;
+        if (n > 256)
+            n = 256;
+        esx_f_seek(imp_fh, 14UL + dib, ESX_SEEK_SET);
+        for (i = 0; i < n; i += 60) { /* 60 quads = 240 bytes */
+            uint16_t k, m = n - i > 60 ? 60 : n - i;
+            if (esx_f_read(imp_fh, b, m * 4) != m * 4) {
+                imp_fail();
+                return 0;
+            }
+            for (k = 0; k < m; k++) {
+                IMP_PAL[(i + k) * 3 + 0] = b[k * 4 + 2];
+                IMP_PAL[(i + k) * 3 + 1] = b[k * 4 + 1];
+                IMP_PAL[(i + k) * 3 + 2] = b[k * 4];
+            }
+        }
+    }
+    imp_stride = imp_bpp == 8 ? ((uint32_t)imp_w + 3) & ~3UL : imp_bpp == 24 ? ((uint32_t)imp_w * 3 + 3) & ~3UL : (uint32_t)imp_w * 4;
+    imp_ch = imp_w / 2 < imp_h ? imp_w / 2 : imp_h; /* the middle band, 2:1 like the thumbnail */
+    imp_y0 = (imp_h - imp_ch) / 2;
+    imp_r = imp_topdown ? imp_y0 : imp_h - imp_y0 - imp_ch; /* file rows to read: bottom-up files go backwards */
+    imp_re = imp_r + imp_ch;
+    memset(imp_cx, 0, sizeof imp_cx);
+    {
+        uint16_t sx, carry = 0;
+        uint8_t tx = 0;
+        for (sx = 0; sx < imp_w; sx++) {
+            imp_cx[tx]++;
+            carry += ART_W;
+            if (carry >= imp_w) {
+                carry -= imp_w;
+                tx++;
+            }
+        }
+    }
+    memset(IMP_ACC, 0, ART_W * 6);
+    imp_band = 0xff;
+    imp_rows = 0;
+    esx_f_seek(imp_fh, off + (uint32_t)imp_r * imp_stride, ESX_SEEK_SET);
+    imp_new = art_rec[e] == 0xff;
+    if (imp_new) {
+        if (art_count >= ART_MAX) {
+            imp_fail();
+            return 0;
+        }
+        if (art_fh == 0xff)
+            art_create();
+        if (art_fh == 0xff) {
+            imp_fail();
+            return 0;
+        }
+        imp_rec = art_count;
+        /* Bottom-up BMPs give the rows last-first, and a seek past the end of a file fails, so make
+         * the picture's room now (at the very end of the file) and fill it in afterwards. */
+        memset(ART_THUMB, 0, ART_BYTES);
+        esx_f_seek(art_fh, ART_DATA_OFF + (uint32_t)imp_rec * ART_BYTES, ESX_SEEK_SET);
+        if (esx_f_write(art_fh, ART_THUMB, ART_BYTES) != ART_BYTES) {
+            imp_fail();
+            return 0;
+        }
+    } else
+        imp_rec = art_rec[e];
+    return 1;
+}
+
+/* A band of source rows is complete: turn it into one output row and write it to the atlas. */
+static void imp_band_done(void)
+{
+    uint8_t tx, v, brow = imp_band;
+    uint16_t n, r, g, b, bay;
+    for (tx = 0; tx < ART_W; tx++) {
+        n = (uint16_t)imp_cx[tx] * imp_rows;
+        if (!n)
+            n = 1;
+        r = (IMP_ACC[(tx) * 3 + 0] / n) * 4 + 2; /* back to 8 bits */
+        g = (IMP_ACC[(tx) * 3 + 1] / n) * 4 + 2;
+        b = (IMP_ACC[(tx) * 3 + 2] / n) * 4 + 2;
+        bay = bayer[brow & 3][tx & 3] * 2 + 1;
+        r = (r * 224 + bay * 255) / 8160;
+        g = (g * 224 + bay * 255) / 8160;
+        b = (b * 96 + bay * 255) / 8160;
+        v = ((r > 7 ? 7 : r) << 5) | ((g > 7 ? 7 : g) << 2) | (b > 3 ? 3 : b);
+        imp_out[tx] = v == 0xe3 ? 0xe7 : v; /* 0xE3 is Layer 2's transparent colour */
+    }
+    esx_f_seek(art_fh, ART_DATA_OFF + (uint32_t)imp_rec * ART_BYTES + (uint32_t)brow * ART_W, ESX_SEEK_SET);
+    esx_f_write(art_fh, imp_out, ART_W);
+    memset(IMP_ACC, 0, ART_W * 6);
+    imp_rows = 0;
+}
+
+/* The picture is complete: record its title and stamp, then (last) the count. */
+static void imp_finish(void)
+{
+    const struct entry *en = &cur.entries[imp_e];
+    uint8_t hd[2];
+    static char title[ART_TITLE];
+    uint16_t stamp[2];
+    memset(title, 0, sizeof title);
+    strcpy(title, en->title);
+    stamp[0] = en->stime;
+    stamp[1] = en->sdate;
+    esx_f_seek(art_fh, ART_KEYS_OFF + (uint32_t)imp_rec * ART_TITLE, ESX_SEEK_SET);
+    esx_f_write(art_fh, title, ART_TITLE);
+    esx_f_seek(art_fh, ART_STAMPS_OFF + (uint32_t)imp_rec * 4, ESX_SEEK_SET);
+    esx_f_write(art_fh, stamp, 4);
+    memcpy(ART_KEY(imp_rec), title, ART_TITLE);
+    ART_STAMPS[imp_rec * 2] = stamp[0];
+    ART_STAMPS[imp_rec * 2 + 1] = stamp[1];
+    if (imp_new) {
+        art_count++;
+        hd[0] = art_count;
+        hd[1] = 0;
+        esx_f_seek(art_fh, 4, ESX_SEEK_SET);
+        esx_f_write(art_fh, hd, 2);
+    }
+    art_rec[imp_e] = imp_rec;
+    art_done[imp_e] = 0; /* so it is shown */
+    imp_abort();
+}
+
+/* A few source rows. Returns after reading at most IMP_ROWS_PER_STEP rows. */
+static void imp_step(void)
+{
+    uint8_t k, tx, bytespp = imp_bpp >> 3;
+    uint16_t y, ty, sx, carry, len, got, px, i;
+    uint32_t remaining, pixbytes;
+    const uint8_t *p;
+    uint8_t cr, cg, cb;
+    for (k = 0; k < IMP_ROWS_PER_STEP && imp_r < imp_re; k++, imp_r++) {
+        y = imp_topdown ? imp_r : imp_h - 1 - imp_r;
+        ty = ((y - imp_y0) * ART_H) / imp_ch;
+        if (ty != imp_band) {
+            if (imp_band != 0xff)
+                imp_band_done();
+            imp_band = (uint8_t)ty;
+        }
+        imp_rows++;
+        remaining = imp_stride;
+        pixbytes = (uint32_t)imp_w * bytespp;
+        sx = 0;
+        carry = 0;
+        tx = 0;
+        while (remaining) {
+            len = remaining > IMP_CHUNK ? IMP_CHUNK : (uint16_t)remaining;
+            got = esx_f_read(imp_fh, imp_buf, len);
+            if (got != len) {
+                imp_fail();
+                return;
+            }
+            remaining -= len;
+            px = pixbytes ? (pixbytes > len ? len : (uint16_t)pixbytes) / bytespp : 0;
+            pixbytes -= (uint32_t)px * bytespp;
+            p = imp_buf;
+            for (i = 0; i < px; i++, sx++) {
+                if (bytespp == 1) {
+                    cr = IMP_PAL[(*p) * 3 + 0];
+                    cg = IMP_PAL[(*p) * 3 + 1];
+                    cb = IMP_PAL[(*p) * 3 + 2];
+                } else {
+                    cb = p[0];
+                    cg = p[1];
+                    cr = p[2];
+                }
+                p += bytespp;
+                IMP_ACC[(tx) * 3 + 0] += cr >> 2;
+                IMP_ACC[(tx) * 3 + 1] += cg >> 2;
+                IMP_ACC[(tx) * 3 + 2] += cb >> 2;
+                carry += ART_W;
+                if (carry >= imp_w) {
+                    carry -= imp_w;
+                    tx++;
+                }
+            }
+        }
+    }
+    if (imp_r >= imp_re) {
+        if (imp_band != 0xff)
+            imp_band_done();
+        imp_finish();
+    }
+}
+
+/* The next game whose .bmp has not been imported yet (or has changed since), nearest the top of the
+ * screen first, as view positions: view[first..] then wrapping. 0xff if there is none. */
+static uint8_t imp_pick(uint16_t first_pos)
+{
+    uint8_t i, n = view_count, e, pos;
+    if (!n)
+        return 0xff;
+    for (i = 0; i < n; i++) {
+        pos = (uint8_t)((first_pos + i) % n);
+        e = view[pos];
+        if ((!cur.entries[e].stime && !cur.entries[e].sdate) || imp_bad[e])
+            continue;
+        if (art_rec[e] == 0xff || ART_STAMPS[art_rec[e] * 2] != cur.entries[e].stime ||
+            ART_STAMPS[art_rec[e] * 2 + 1] != cur.entries[e].sdate)
+            return e;
+    }
+    return 0xff;
 }
 
 /* ---- screen ----
@@ -589,9 +975,9 @@ static void art_pump(void)
         for (i = r * GRID_COLS; i < r * GRID_COLS + GRID_COLS && i < view_count; i++) {
             e = view[i];
             if (art_rec[e] != 0xff && !art_done[e]) {
-                esx_f_seek(art_fh, art_data_off + (uint32_t)art_rec[e] * ART_BYTES, ESX_SEEK_SET);
+                esx_f_seek(art_fh, ART_DATA_OFF + (uint32_t)art_rec[e] * ART_BYTES, ESX_SEEK_SET);
                 esx_f_read(art_fh, ART_THUMB, ART_BYTES);
-                l2_blit_cols((i % GRID_COLS) * CELL_W + 4, (r & 3) * CELL_H + 4, ART_W, ART_H, ART_THUMB);
+                l2_blit_rows((i % GRID_COLS) * CELL_W + 4, (r & 3) * CELL_H + 4, ART_W, ART_H, ART_THUMB);
                 draw_badge(i);
                 art_done[e] = 1;
                 return;
@@ -646,6 +1032,8 @@ static void draw_bars(void)
     tm_text(44, 1, buf, T_BAR, 18);
     if (scanning)
         tm_text(64, 1, "scanning...", T_BAR, 11);
+    else if (imp_active)
+        tm_text(64, 1, "importing art...", T_BAR, 16);
     if (view_count) {
         const struct entry *e = &cur.entries[view[selected]];
         tm_text(2, 2, e->title, T_WHITE, 76);
@@ -751,6 +1139,7 @@ static void finish_scan(void)
         strcpy(file, e->file);
         strcpy(dir, cur.dirs[e->dir]);
     }
+    imp_abort(); /* it indexes into cur */
     memcpy(&cur, &nxt, sizeof cur);
     for (i = 0; had && i < cur.count; i++)
         if (!strcmp(cur.entries[i].file, file) && !strcmp(cur.dirs[cur.entries[i].dir], dir)) {
@@ -773,6 +1162,7 @@ static void launch(void)
         return;
     }
     note_launch(e); /* last-launched and count are saved before handing over: NEX does not come back */
+    imp_abort();
     if (art_fh != 0xff)
         esx_f_close(art_fh);
     video_done();
@@ -804,6 +1194,20 @@ static void toggle_favourite(void)
     state_save();
     rebuild_view(e);
     draw_all();
+}
+
+/* Background work: importing pictures from .bmp files, a few rows per call, visible tiles first. */
+static void imp_work(void)
+{
+    uint8_t e, was = imp_active;
+    if (!imp_active) {
+        e = imp_pick((scroll_px / CELL_H) * GRID_COLS);
+        if (e == 0xff || !imp_start(e))
+            return;
+    } else
+        imp_step();
+    if (was != imp_active) /* started or finished: the header says which */
+        draw_bars();
 }
 
 /* Re-filter or re-sort, keeping the same game selected where it survives. */
@@ -884,6 +1288,7 @@ void main(void)
         else if (video_tick())
             frame_update();
         art_pump();
+        imp_work();
         c = in_inkey(); /* typing: letters and digits build the filter, ENTER launches */
         if (c != last_c) {
             last_c = c;

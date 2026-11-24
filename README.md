@@ -33,7 +33,12 @@ The selected tile has a sliding, pulsing frame made of sprites. GRAPH is still f
 
 ## Thumbnails
 
-`tools/mkart.py GAMES_DIR` reads each .nex's loading screen (Layer 2, ULA or LoRes) and writes `shelf.art`
-next to `shelf.nex`: a 72x36 picture per game, cropped from the middle of the screen and dithered to the
-Next's 256 colours. Shelf shows it in the tile; games with no picture get a coloured tile. `make art`
-does it for the test games.
+Shelf keeps its pictures in `shelf.art` next to `shelf.nex`: 72x36 per game, 64 at most for now.
+
+- **From a `.bmp` beside the game.** Put `Game Name.bmp` next to `Game Name.nex` (same long name). Shelf imports
+  it the first time it sees it, in the background, and again if the file changes. Any size up to 2048 pixels
+  square, 8-, 24- or 32-bit uncompressed BMP; the middle 2:1 band is cropped and scaled to 72x36. A BMP that is
+  already 72x36 is quickest. The header says "importing art..." while it works.
+- **From the NEX's own loading screen**, built on a PC: `tools/mkart.py GAMES_DIR` (`make art` for the test
+  games) writes a whole `shelf.art`.
+- Games with neither get a coloured tile.

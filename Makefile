@@ -3,7 +3,7 @@ Z88DK ?= $(HOME)/Developer/specnext/z88dk-2.4
 export ZCCCFG := $(Z88DK)/lib/config
 export PATH := $(Z88DK)/bin:$(PATH)
 
-CFLAGS = +zxn -vn -clib=sdcc_iy -startup=1 -SO3 --max-allocs-per-node200000 -subtype=nex
+CFLAGS = +zxn -vn -clib=sdcc_iy -startup=1 -SO3 -subtype=nex
 
 build/shelf.nex: src/video.c src/video.h src/font8x8.h src/main.c | build
 	$(Z88DK)/bin/zcc $(CFLAGS) src/main.c src/video.c -o build/shelf -create-app

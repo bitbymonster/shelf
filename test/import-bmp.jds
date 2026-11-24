@@ -1,0 +1,18 @@
+on frame when FRAME == 900 do
+    press "ext:right"
+end
+on frame when FRAME == 904 do
+    release "ext:right"
+end
+on frame when FRAME == 920 do
+    screenshot "build/imp_a.png"
+end
+on frame when FRAME == 1500 do
+    screenshot "build/imp_b.png"
+end
+on frame when FRAME == 2500 do
+    screenshot "build/imp_c.png"
+end
+on frame when FRAME == 2520 do
+    exit 0
+end

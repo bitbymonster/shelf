@@ -7,18 +7,19 @@ Walks GAMES_DIR for .nex files, reads each one's loading screen (Layer 2 256x192
 crops the middle 2:1 band, scales it to 72x36 and quantises it to the Next's RRRGGGBB colours with
 ordered dithering. Files without a loading screen simply get no thumbnail (Shelf draws a tint).
 
-File format (all little-endian), read by Shelf:
-    "SART"  u16 count  u8 width(72)  u8 height(36)
-    count * 32 bytes   title: file name without ".nex", at most 30 characters, NUL padded
-    count * 72*36      pixels, COLUMN by column (Layer 2 in 320x256 mode is stored that way),
-                       each byte RRRGGGBB, which is also the palette index Shelf uses
+File format (all little-endian), shared with Shelf, which also appends to it when it imports .bmp files:
+    0      "SAR2"  u16 count  u8 width(72)  u8 height(36)
+    8      64 titles of 32 bytes: file name without ".nex", at most 30 characters, NUL padded
+    2056   64 stamps of 4 bytes (time, date of the .bmp a picture came from; 0 here)
+    2312   64 pictures of 72*36 bytes, row by row, each byte RRRGGGBB, which is also the palette index Shelf uses
+  (only the first `count` of each are meaningful; the tables are always full size)
 Titles are matched case-insensitively and without the folder, so two games with the same name in
 different folders share a thumbnail.
 """
 import os, struct, sys
 
 W, H = 72, 36
-MAX_RECORDS = 96
+MAX_RECORDS = 64
 BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
 
 
@@ -75,13 +76,13 @@ def loading_screen(path):
 
 
 def thumbnail(w, h, rows):
-    """Crop the middle w x w/2 band, box-filter to W x H, dither to RRRGGGBB. Column-major bytes."""
+    """Crop the middle w x w/2 band, box-filter to W x H, dither to RRRGGGBB. Row-major bytes."""
     ch = min(h, w // 2)
     y0 = (h - ch) // 2
     out = bytearray()
-    for tx in range(W):
-        sx0, sx1 = tx * w // W, max(tx * w // W + 1, (tx + 1) * w // W)
-        for ty in range(H):
+    for ty in range(H):
+        for tx in range(W):
+            sx0, sx1 = tx * w // W, max(tx * w // W + 1, (tx + 1) * w // W)
             sy0 = y0 + ty * ch // H
             sy1 = max(sy0 + 1, y0 + (ty + 1) * ch // H)
             n = (sx1 - sx0) * (sy1 - sy0)
@@ -127,9 +128,10 @@ def main():
             print('  thumbnail:', name)
     recs = list(found.values())[:MAX_RECORDS]
     with open(out_path, 'wb') as f:
-        f.write(b'SART' + struct.pack('<HBB', len(recs), W, H))
-        for title, _ in recs:
-            f.write(title.encode('latin-1', 'replace')[:30].ljust(32, b'\0'))
+        f.write(b'SAR2' + struct.pack('<HBB', len(recs), W, H))
+        for i in range(MAX_RECORDS):
+            f.write((recs[i][0].encode('latin-1', 'replace')[:30] if i < len(recs) else b'').ljust(32, b'\0'))
+        f.write(bytes(4 * MAX_RECORDS))            # stamps
         for _, px in recs:
             f.write(px)
     print('%s: %d thumbnails, %d bytes' % (out_path, len(recs), os.path.getsize(out_path)))

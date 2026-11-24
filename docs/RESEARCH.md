@@ -298,3 +298,34 @@ selection frame and effects).
   the picture, and "* favourite" in the footer.
 - Tested in JNext: toggle on two games, both pinned in name order; sort change keeps them pinned;
   toggling off returns a game to the normal order with the selection kept.
+
+## 15. Importing .bmp sidecars on the Next (round 10)
+
+**Decision:** pictures are imported from `Name.bmp` beside `Name.nex` into Shelf's own atlas, once. The
+atlas format became "SAR2": fixed-size title and stamp tables (64 each) in front of 64 pictures stored
+row by row, so Shelf and `mkart.py` share it and an import only appends a picture and then updates the
+tables (the count last, so a reset mid-import loses one picture).
+
+- **Finding sidecars.** The folder scan already reads every entry; a `.bmp` is matched to a game by long
+  name, in either order (a small list holds pictures seen before their game). Each game stores the
+  sidecar's time and date; the atlas stores the stamp it was imported from, so a changed `.bmp` is
+  imported again. The sidecar's 8.3 name is looked up (one readdir) only when an import starts; a long
+  name's short form can't be computed.
+- **The importer** (`imp_start`/`imp_step`) reads 8-, 24-, 32-bit uncompressed BMPs of any size up to
+  2048 square, top-down or bottom-up, in 240-byte chunks, 4 rows per step. Box filter into 72 columns of
+  6-bit sums, one output row at a time, then the same Bayer dithering as the tool. Each finished row is
+  written straight to the atlas: no picture-sized buffer. Visible tiles are imported first.
+- **Bug found:** F_SEEK past the end of a file fails, and bottom-up BMPs deliver rows last-first. The
+  first version "worked" but wrote the rows in the wrong order. A new picture's room is now written
+  first (zeros, at the end of the file) and filled in place.
+- **JNext:** 983 KB 24-bit (640x512), 8-bit, top-down and 72x36 files all import correctly (a red/blue
+  test image has red on top for both row orders); a junk `.bmp` fails once and is not retried; a second run
+  does no work and leaves the atlas byte-identical; changing a `.bmp` re-imports it.
+- **Memory is the real constraint.** The program, its data and stack share the 32 KB at $8000-$FFFF, and
+  this round used all but about 1.9 KB of it (BSS ends at $F84C). To fit: entries lost the sidecar name,
+  folders dropped to 16 x 31 characters, launch records became 9-byte hashes, and the importer's palette
+  and sums live in the spare ULA bitmap area ($4000-$57FF, now full). **A library of more than 64
+  games needs a different memory plan** (a banked page for the entry tables, no second copy for
+  the rescan, or both); that is the next structural job, ahead of more features.
+- Not tried: hardware timing (a 983 KB BMP took about 25 s in JNext, mostly the emulated pixel loop), the
+  esxDOS seek/write behaviour at the end of a file, BMP variants (RLE, 4-bit, bitfield 32-bit), an `art/` folder.

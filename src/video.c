@@ -390,6 +390,27 @@ void l2_blit_cols(uint16_t x, uint8_t y, uint8_t w, uint8_t h, const uint8_t *sr
     ZXN_WRITE_MMU0(0xff);
 }
 
+void l2_blit_rows(uint16_t x, uint8_t y, uint8_t w, uint8_t h, const uint8_t *src)
+{
+    uint16_t x1 = x + w;
+    uint8_t page = 0xff, p, r;
+    const uint8_t *s = src;
+    uint8_t *d;
+    for (; x < x1; x++, s = ++src) {
+        p = L2_PAGE0 + (x >> 5);
+        if (p != page) {
+            ZXN_WRITE_MMU0(p);
+            page = p;
+        }
+        d = (uint8_t *)(((x & 31) << 8) + y);
+        for (r = 0; r < h; r++) {
+            *d++ = *s;
+            s += w;
+        }
+    }
+    ZXN_WRITE_MMU0(0xff);
+}
+
 void tm_clear(void)
 {
     memset((void *)TM_MAP_ADDR, 0, TM_COLS * 32 * 2);
