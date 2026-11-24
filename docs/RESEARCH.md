@@ -388,7 +388,10 @@ with an `mkart.py` atlas) all still pass.
    the cache, recomputed only when the library changes: `rank_all`, one title sort, ~1.5 s), and every other
    sort compares two 16-bit keys (favourite + mode value, then rank) held with the order and scratch in one
    page (53), with no paging in the merge loop: under 35 frames (<0.7 s) in JNext. The cache is now `SHX4`.
-3. `attach_all` is O(games x launch records).
+3. ~~`attach_all` was O(games x launch records).~~ Done: the history records have a hash table (1024 slots, in
+   the same page after the records), so each lookup is one probe. The scan's directory buffer moved to $5D00
+   (ULA area) to pay for the code, leaving ~590 bytes of stack above the BSS (deepest use measured: ~150).
+
 
 ### To do (from the user)
 - **Use the blitter for Layer 2 drawing** (panels, thumbnails). It needs neither source nor destination

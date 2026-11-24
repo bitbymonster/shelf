@@ -154,7 +154,9 @@ static void dir_path(uint16_t off, uint8_t d, char *out)
 }
 
 /* One F_READDIR entry in "LFN and short" mode: attr, long name, short name, then time, date, size. */
-static uint8_t ebuf[1 + 261 + 13 + 8 + 4];
+/* In the ULA bitmap area, out of the way of the stack: the vector table is at $5B00-$5C5F, this is $5D00-$5E1F, the content map starts at $6000. */
+#define ebuf ((uint8_t *)0x5d00)
+#define EBUF_SIZE (1 + 261 + 13 + 8 + 4)
 #define OPENDIR_LFN_AND_SHORT 0x18
 
 static uint8_t ends_with(const char *s, const char *ext) /* ext: "nex" */
@@ -444,13 +446,36 @@ static struct rec *recs(void)
     return (struct rec *)FAR_WIN;
 }
 
-static struct rec *find_rec(uint32_t key) /* in the window: use at once */
+/* A hash table over the records (slot -> record number, 0xffff = empty), in the same page after them: a
+ * lookup is one probe instead of a scan, which matters when attach_all asks once per game. */
+#define ST_HASH 5120
+#define ST_SLOTS 1024
+static void rec_hash_add(uint16_t i, uint32_t key)
+{
+    uint16_t *t = (uint16_t *)(FAR_WIN + ST_HASH), h = (uint16_t)key & (ST_SLOTS - 1);
+    while (t[h] != NONE16)
+        h = (h + 1) & (ST_SLOTS - 1);
+    t[h] = i;
+}
+
+static void rec_hash_build(void)
 {
     struct rec *r = recs();
     uint16_t i;
-    for (i = 0; i < st.n; i++, r++)
-        if (r->key == key)
-            return r;
+    memset(FAR_WIN + ST_HASH, 0xff, ST_SLOTS * 2);
+    for (i = 0; i < st.n; i++)
+        rec_hash_add(i, r[i].key);
+}
+
+static struct rec *find_rec(uint32_t key) /* in the window: use at once */
+{
+    struct rec *r = recs();
+    uint16_t *t = (uint16_t *)(FAR_WIN + ST_HASH), h = (uint16_t)key & (ST_SLOTS - 1), i;
+    while ((i = t[h]) != NONE16) {
+        if (r[i].key == key)
+            return r + i;
+        h = (h + 1) & (ST_SLOTS - 1);
+    }
     return 0;
 }
 
@@ -459,6 +484,7 @@ static void state_load(void)
     uint8_t h = esx_f_open("shelf.dat", ESX_MODE_R | ESX_MODE_OPEN_EXIST), hd[10], old;
     uint16_t n = 0, ok = 0;
     memset(&st, 0, sizeof st);
+    rec_hash_build(); /* empty */
     if (h == 0xff)
         return;
     if (esx_f_read(h, hd, 10) == 10 && (!memcmp(hd, "SHL3", 4) || !memcmp(hd, "SHL2", 4))) {
@@ -478,6 +504,7 @@ static void state_load(void)
         return;
     }
     st.n = n;
+    rec_hash_build();
     if (st.sort < SORT_N) {
         sort_mode = st.sort;
         sort_rev = st.rev & 1;
@@ -509,9 +536,10 @@ static struct rec *rec_for(uint32_t key)
     if (r)
         return r;
     t = recs();
-    if (st.n < MAX_STATE)
-        r = &t[st.n++];
-    else {
+    if (st.n < MAX_STATE) {
+        r = &t[st.n];
+        rec_hash_add(st.n++, key);
+    } else {
         r = 0;
         for (i = 0; i < st.n; i++)
             if (!t[i].fav && (!r || t[i].last < r->last))
@@ -521,6 +549,8 @@ static struct rec *rec_for(uint32_t key)
     }
     memset(r, 0, sizeof *r);
     r->key = key;
+    if (st.n >= MAX_STATE && !find_rec(key)) /* a record was replaced: its old key is still in the table */
+        rec_hash_build();
     return r;
 }
 

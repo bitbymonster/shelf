@@ -16,7 +16,7 @@
  *   36-43   entry table, set B      the table "cur" shows is one of these, the rescan "nxt" the other
  *   44      folders                 two sets, 2560 bytes apart
  *   45      view                    the filtered, sorted list (2K)
- *   46      launch history          records of 9 bytes
+ *   46      launch history          records of 9 bytes, then a 1024-slot hash table over them (at 5120)
  *   47-50   atlas titles            256 per page, 32 bytes each
  *   51      atlas stamps and title hashes
  *   52      atlas hash table
