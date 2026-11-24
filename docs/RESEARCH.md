@@ -1,0 +1,95 @@
+# Shelf: research notes (2026-11-24)
+
+Sources: the `sn-complete-26` distro (`src/asm/nexload/nexload.asm`, `docs/dotcommands/run.md`,
+`docs/nextzxos/NextZXOS_and_esxDOS_APIs.pdf`, `nextzxos/autoexec.1st`), the Next wiki NEX pages,
+and JNext's docs. "Verified" means seen in source or run in JNext; **nothing here has been run
+on hardware yet.**
+
+## 1. Handover: how Shelf launches things
+
+**Launch with `M_EXECCMD` ($8F) and the string `run FILE`.** `M_EXECCMD` runs a dot command from
+a program. The distro ships `.run` (`dot/RUN`, docs in `docs/dotcommands/run.md`), which
+identifies and launches **bas, dot, nex, o, p, sna, snx, tap, z80**. So one call covers every
+file type. `-r` keeps the current directory; `-N` picks the Nth match; the PATH comes from
+`/sys/env.cfg`.
+
+- For NEX, `.run` ends in `.nexload` (`src/asm/nexload`). nexload resets the machine state,
+  streams the banks in, then jumps to the NEX entry point with `rst $20`. **There is no
+  return path.** Shelf is overwritten. If the NEX header PC is 0 it returns to BASIC.
+- For TAP/TZX, `.run` only *mounts* the tape; the user then types `LOAD "t:": LOAD ""`.
+  That is not a one-shot launch. Plan for a small helper (an autoexec-style BASIC stub)
+  when TAP support is added. NEX-only v1 is unaffected.
+- `M_EXECCMD` "cannot be used from within another dot command". Shelf is a NEX, so fine.
+- Calls need the ROM paged at 0x0000-0x3FFF, DivMMC automap on, and name/buffers above
+  0x4000 (rockfall's `src/file.c` has the full dance when a program takes over the machine).
+  A plain z88dk NEX that leaves NextZXOS's memory map alone needs none of it, as the spike shows.
+- JNext's esxDOS stub implements `M_EXECCMD` only for `RUN <sibling>.nex`, so the spike works
+  there and is a real check of the call, but not of `.run`'s search/mount logic.
+
+**Consequence: no playtime.** Shelf is gone once a NEX starts, and most NEX files never exit
+cleanly (the user resets). Track *last launched* and *launch count* only. Write state **before**
+calling `M_EXECCMD`.
+
+**Getting back to Shelf = reset.** After reset NextZXOS boots and runs
+`c:/nextzxos/autoexec.bas` (user-customisable, see `docs/guides/NextZXOS.gde`). Putting a
+`.run shelf.nex` (or `.nexload`) line there makes Shelf the first thing after every reset.
+The return trip is therefore: reset, NextZXOS boot, Shelf's own startup. Only the last part is ours.
+
+## 2. NEX format facts relevant to Shelf
+
+(V1.2 from nexload.asm and the wiki; V1.3 is only parsed by Ped7g's nexload2, not the distro's.)
+
+- 512-byte header. `"Next"` at 0, version string at 4, bank count at 9, **loading-screen flags
+  at 10**, border at 11, SP at 12, PC at 14, bank-present bytes at 18..129 (index = bank number).
+- Flag bits at byte 10: 1 = Layer2 256x192, 2 = ULA, 4 = LoRes, 8 = HiRes, 16 = HiColour,
+  128 = no palette. (V1.3: 64 = "flags-2 at offset 152 selects the screen", where 1 = Layer2
+  320x256x8 and 2 = 640x256x4, 3 = tilemap.)
+- After the header, in this order: palette (512 bytes, 9-bit RGB as two bytes per entry; only
+  present for Layer2/LoRes unless bit 128 is set. nexload.asm skips it for ULA/HiRes/HiColour),
+  then screens in bit order: Layer2 49152, ULA 6912, LoRes 12288, HiRes 12288, HiColour 12288,
+  then banks 5, 2, 0, 1, 3, 4, 6...111 (16 KB each).
+- So **a loading screen can be read alone** with one seek and read: no need to load the NEX.
+  This is the basis for automatic thumbnails. (The wiki does not document it explicitly; it
+  follows from the fixed layout, and from nexload.asm.)
+- V1.3 adds a CRC-32C at offset 508 and a bank-data offset at 144. Shelf's own NEX should avoid
+  needing V1.3 so the stock `.nexload` can start it.
+
+## 3. Directory scanning (startup speed and change detection)
+
+- `F_OPENDIR` ($A3) / `F_READDIR` ($A4) return per entry: attribute byte, name (8.3 or LFN or
+  both, via the access mode), **MS-DOS timestamp, datestamp, and size**. No need to open files
+  to detect changes: key each cache record on path + size + date/time.
+- NextZXOS v2.07+ can **sort and filter inside `F_OPENDIR`** (by LFN, short name, date, size;
+  exclude dirs/files/hidden; wildcard). Handy for a first-run scan, not needed for the cache.
+- `F_STAT` ($AC) gives the same fields for one file: use it to verify a file still exists just
+  before launching.
+- `M_GETDATE` ($8E) reads the RTC and returns carry set when there is none. Not every Next has
+  an RTC module. **Do not make "last launched" depend on it:** keep a monotonically increasing
+  launch counter alongside, and sort on that; show real dates only when an RTC exists.
+- Directory entries come through the esxDOS API (`RST $08`), so a scan costs one call per entry.
+  Reading many small files (headers, thumbnails) is far more expensive than reading one big
+  file, hence the single-file index and single-file art atlas in the design.
+
+## 4. Toolchain on this machine
+
+- z88dk 2.4 at `~/Developer/specnext/z88dk-2.4` (`+zxn -clib=sdcc_iy`, as rockfall and
+  rainbowislands use). The `esxdos.h` wrappers exist for everything above
+  (`esx_m_execcmd`, `esx_f_opendir_ex`, `esx_f_readdir`, `esx_f_stat`, `esx_m_getdate`).
+- JNext at `/Applications/jnext.app` is the test emulator; `--esxdos-stub --esxdos-stub-root DIR`
+  serves a host folder to a directly loaded NEX. CSpect is also installed. The distro's
+  NextZXOS loader source is sjasmplus; sjasmplus is not installed.
+
+## 5. Spike result
+
+`src/main.c` lists `*.NEX` in the current directory, selects with Q/A, and on ENTER calls
+`M_EXECCMD("run FILE")`. In JNext (headless, `make run` equivalent) it listed `BORDER.NEX` and
+launching it replaced Shelf with the dummy game's red screen. **Not yet checked on hardware,
+and not checked against the real `.run`.**
+
+## 6. Open questions for hardware
+
+1. Does `M_EXECCMD` + `run x.nex` work from a NEX on a real NextZXOS (cwd handling, error codes)?
+2. How long from reset to Shelf's first frame with `autoexec.bas` starting it?
+3. Cost of `F_READDIR` per entry on a real SD card (decides whether a cached index is even needed
+   for small libraries, though it surely is for large ones).
+4. Does `.run` find files outside the cwd without PATH set up? (Shelf can always pass full paths.)
