@@ -119,16 +119,25 @@ typedef char assert_skey_size[sizeof(struct skey) == 41 ? 1 : -1];
 /* Scratch buffers in the unused ULA bitmap ($4000-$57ff; the ULA is off), which keeps them out of the
  * program's own memory, where every byte counts. The thumbnail takes $4000-$4a1f, the importer's
  * palette and sums $5320-$57cf. The rest is here; none of these is used across a call to another user. */
-#define imp_buf ((uint8_t *)0x4a20)        /* 240: importer's read buffer */
-#define imp_cx ((uint8_t *)0x4b10)         /* 72: source columns that fall in each output column */
-#define imp_out ((uint8_t *)0x4b58)        /* 72 */
-#define imp_ent (*(struct entry *)0x4ba0)  /* 64: the game being imported (a copy: the scan cannot change it) */
-#define te (*(struct entry *)0x4be0)       /* 64: draw_tile, scan_same */
-#define be (*(struct entry *)0x4c20)       /* 64: draw_bars, scan_same */
-#define bounce ((uint16_t *)0x4c60)        /* 128: rebuild_view; far_same */
-#define dir_rank ((uint8_t *)0x4ce0)       /* 255: alphabetical place of each of cur's folders */
-#define art_done ((uint8_t *)0x4de0)       /* 128: bit set: its thumbnail is on screen in the ring */
-#define imp_bad ((uint8_t *)0x4e60)        /* 128: bit set: a .bmp that could not be imported; not tried again this run */
+#define imp_buf ((uint8_t *)0x4a20)        /* 256: importer's read buffer */
+#define imp_cx ((uint8_t *)0x4b20)         /* 72: source columns that fall in each output column */
+#define imp_out ((uint8_t *)0x4b68)        /* 72 */
+#define imp_ent (*(struct entry *)0x4bb0)  /* 64: the game being imported (a copy: the scan cannot change it) */
+#define te (*(struct entry *)0x4bf0)       /* 64: draw_tile, scan_same */
+#define be (*(struct entry *)0x4c30)       /* 64: draw_bars, scan_same */
+#define bounce ((uint16_t *)0x4c70)        /* 128: scratch for rebuild_view, the scan, the importer's paths */
+#define dir_rank ((uint8_t *)0x4cf0)       /* 255: alphabetical place of each of cur's folders */
+#define art_done ((uint8_t *)0x4df0)       /* 128: bit set: its thumbnail is on screen in the ring */
+#define sbuf ((char *)0x4f00)              /* 32: a file name's stem (find_sidecar, pair_one), a title (attach_all, imp_finish) */
+#define tbuf ((char *)0x4f20)              /* 32: cmp_title */
+#define pbuf ((char *)0x4f40)              /* 48: a path (still_there, imp_start) */
+#define ne (*(struct entry *)0x4f70)       /* 64: add_entry */
+#define le (*(struct entry *)0x4fb0)       /* 64: launch */
+#define ldbuf ((char *)0x4ff0)             /* 32: launch's folder path */
+#define cmdbuf ((char *)0x5010)            /* 18: launch's command */
+#define home ((char *)0x5030)              /* 48: the folder Shelf started in; a failed launch may leave us elsewhere */
+#define scan_path ((char *)0x5060)         /* 32: the folder being scanned */
+#define imp_bad ((uint8_t *)0x4e70)        /* 128: bit set: a picture that could not be imported; not tried again this run */
 
 /* The folders found, in two pages per set (cur and nxt, as with the entries): the 8.3 path of each, 32
  * bytes apiece ([0] is "."), with their count after them; and the long names, for display: a table of
@@ -229,6 +238,7 @@ static uint32_t entry_key(const char *dir, const char *file)
 }
 
 /* ---- scanning ---- */
+static uint8_t root_art, art_last; /* the top art folder (scanned last), and whether it is now its turn */
 static void scan_long(uint8_t n, const char *lfn); /* below */
 static void add_dir(const char *parent, const char *name, uint8_t depth, const char *lfn)
 {
@@ -248,12 +258,13 @@ static void add_dir(const char *parent, const char *name, uint8_t depth, const c
         return;
     strcat(p, name);
     pg[DIR_COUNT] = n + 1;
+    if (parent[0] == '.' && !parent[1] && !strcasecmp(name, "ART"))
+        root_art = n; /* the art folder at the top: scanned last, once every game is known */
     scan_long(n, lfn);
 }
 
 static void add_entry(uint8_t d, const char *dpath, const char *lfn, const char *sfn)
 {
-    static struct entry ne;
     size_t n = strlen(lfn) - 4;
     if (n > LFN_SHOW)
         n = LFN_SHOW;
@@ -271,9 +282,12 @@ static void add_entry(uint8_t d, const char *dpath, const char *lfn, const char 
 /* The folder's .bmp files, matched to the games just found in it (entries first..nxt_count-1) by long
  * name. The folder is read a second time for them, since readdir order is arbitrary and a picture may
  * be listed before its game; a hash of the name keeps the search cheap. */
+#define ART_FLAG 0x8000u /* in an entry's sdate: its picture is in an art folder, not beside it (years past 2087 do not occur) */
+static uint8_t pair_dir = 0xff; /* only entries of this folder; 0xff = any */
+static uint16_t pair_flag;
 static void pair_one(uint16_t first)
 {
-    static char stem[LFN_SHOW + 1];
+    char *stem = sbuf;
     const char *lfn = (const char *)ebuf + 1;
     const char *sfn = lfn + strlen(lfn) + 1;
     const uint8_t *tp = (const uint8_t *)sfn + strlen(sfn) + 1; /* time, date */
@@ -290,9 +304,9 @@ static void pair_one(uint16_t first)
     hs = hash16(stem);
     for (j = first; j < nxt_count; j++) {
         e = ent_ptr(base_nxt, j);
-        if (e->h16 == hs && !e->stime && !e->sdate && !strcasecmp(e->title, stem)) {
+        if (e->h16 == hs && !e->stime && !e->sdate && (pair_dir == 0xff || e->dir == pair_dir) && !strcasecmp(e->title, stem)) {
             e->stime = tp[0] | (tp[1] << 8);
-            e->sdate = tp[2] | (tp[3] << 8);
+            e->sdate = (tp[2] | (tp[3] << 8)) | pair_flag;
             break;
         }
     }
@@ -302,7 +316,6 @@ static void pair_one(uint16_t first)
  * a folder of a thousand games never holds the main loop for more than a moment. The directory handle
  * stays open between steps (scan_h). Phase 0 reads the folder, phase 1 reads it again for the .bmp files. */
 #define SCAN_BATCH 12
-static char scan_path[SHORT_PATH_MAX];
 static uint8_t scan_h = 0xff, scan_phase, scan_depth, scan_bmps;
 static uint16_t scan_first;
 
@@ -342,14 +355,23 @@ static void scan_begin(void)
     dirset_init(dirs_nxt);
     nxt_count = 0;
     scan_pos = 0;
+    root_art = art_last = 0;
     scanning = 1;
 }
 
 static void scan_next_dir(void)
 {
     scan_abort();
-    if (++scan_pos >= dcount(dirs_nxt))
-        scanning = 0;
+    scan_pos++;
+    if (scan_pos == root_art && !art_last)
+        scan_pos++;
+    if (scan_pos >= dcount(dirs_nxt)) {
+        if (root_art && !art_last) { /* now the top art folder, against all the games */
+            art_last = 1;
+            scan_pos = root_art;
+        } else
+            scanning = 0;
+    }
 }
 
 static void scan_step(void)
@@ -365,6 +387,23 @@ static void scan_step(void)
         scan_first = nxt_count;
         scan_bmps = 0;
         scan_phase = 0;
+        pair_dir = 0xff;
+        pair_flag = 0;
+        q = strrchr(scan_path, '/');
+        if (!strcasecmp(q ? q + 1 : scan_path, "ART")) { /* an art folder: its pictures go to the games of its parent */
+            scan_phase = 1;
+            scan_first = 0;
+            pair_flag = ART_FLAG;
+            if (q) { /* ...in that folder only; the top one pairs with every game */
+                char *t = (char *)bounce;
+                uint8_t d;
+                for (d = 0; d < dcount(dirs_nxt); d++) {
+                    dir_path(dirs_nxt, d, t);
+                    if (strlen(t) == (size_t)(q - scan_path) && !strncmp(t, scan_path, q - scan_path))
+                        pair_dir = d;
+                }
+            }
+        }
         scan_h = esx_f_opendir_ex(scan_path, OPENDIR_LFN_AND_SHORT);
         if (scan_h == 0xff)
             scan_next_dir();
@@ -411,7 +450,6 @@ struct idx_head {
     uint16_t pool;  /* bytes of the long-name pool in use */
     uint8_t ndirs;
 };
-static char home[48]; /* the folder Shelf started in; a failed launch may leave us elsewhere */
 
 static void go_home(void)
 {
@@ -492,7 +530,7 @@ static void idx_save(void)
 /* Before handing over: is the file still where the cache says? */
 static uint8_t still_there(const struct entry *e)
 {
-    static char path[SHORT_PATH_MAX + 1 + 13];
+    char *path = pbuf;
     struct esx_stat st;
     path[0] = 0;
     if (e->dir) {
@@ -836,7 +874,7 @@ static uint8_t by_title; /* sorting alphabetically by title (rank_all) rather th
 /* Alphabetical, for rank_all (the only place titles are compared to sort). */
 static int8_t cmp_title(uint16_t a, uint16_t b)
 {
-    static char ta[LFN_SHOW + 1];
+    char *ta = tbuf;
     int c;
     strcpy(ta, ent_ptr(base_cur, a)->title);
     c = strcasecmp(ta, ent_ptr(base_cur, b)->title);
@@ -944,7 +982,7 @@ static void rank_all(void)
  * the history and the atlas: attach_all() fills in the run-time fields of every entry of cur. */
 static void attach_all(void)
 {
-    static char title[LFN_SHOW + 1];
+    char *title = sbuf;
     const char *dp = (const char *)dpage(dirs_cur);
     uint8_t nd = dp[DIR_COUNT];
     struct rec *r;
@@ -1022,12 +1060,16 @@ static uint16_t selected_entry(void)
  * box-filters it to 72x36 and dithers it to RRRGGGBB (the same as tools/mkart.py). It is done a few
  * source rows at a time, so the caller can carry on with other things between steps: nothing here
  * waits for the card for more than one small read or write. Each finished output row goes straight
- * to the atlas, so no picture-sized buffer is needed. */
+ * to the atlas, so no picture-sized buffer is needed.
+ * A game's picture comes from, in this order: a .bmp beside it, a .bmp in an art folder (its own, or the
+ * top one; the scan pairs them and marks the stamp with ART_FLAG), or the loading screen inside the
+ * NEX itself (Layer 2 256x192, ULA or LoRes; the screens are at fixed places in the file). */
 #define IMP_ROWS_PER_STEP 4
 #define IMP_CHUNK 240 /* a multiple of 1, 3 and 4 bytes per pixel */
 static uint8_t imp_active, imp_fh = 0xff;
 static uint16_t imp_e;
-static uint8_t imp_bpp, imp_topdown, imp_band, imp_new;
+static uint8_t imp_bpp, imp_topdown, imp_band, imp_new, imp_nex, imp_ula;
+static uint32_t imp_off; /* a ULA screen's place in the file: its rows are read one at a time */
 static uint16_t imp_rec;
 static uint16_t imp_w, imp_h, imp_y0, imp_ch, imp_r, imp_re, imp_rows;
 static uint32_t imp_stride;
@@ -1055,7 +1097,7 @@ static void imp_fail(void)
 static uint8_t find_sidecar(const char *dirpath, const char *title, char *out)
 {
     uint8_t h = esx_f_opendir_ex(dirpath, OPENDIR_LFN_AND_SHORT), found = 0;
-    static char stem[LFN_SHOW + 1];
+    char *stem = sbuf;
     size_t n;
     if (h == 0xff)
         return 0;
@@ -1077,37 +1119,111 @@ static uint8_t find_sidecar(const char *dirpath, const char *title, char *out)
     return found;
 }
 
-static uint8_t imp_start(uint16_t e)
+/* The full path of the picture for imp_ent: a .bmp beside the game or in an art folder. */
+static uint8_t find_pic(char *out)
 {
-    static char path[SHORT_PATH_MAX + 1 + 13];
     static char sfn[13];
+    char *c = (char *)bounce;
+    uint8_t d = imp_ent.dir, art = (imp_ent.sdate & ART_FLAG) != 0, k, f;
+    for (k = art; k <= art * 2; k++) { /* 0: beside; 1: the game's own art folder; 2: the top one */
+        f = k == 2 ? 0 : d;
+        if (k == 1 && !d)
+            continue;
+        dir_path(dirs_cur, f, c);
+        if (art) {
+            if (f)
+                strcat(c, "/art");
+            else
+                strcpy(c, "art");
+        }
+        if (find_sidecar(c, imp_ent.title, sfn)) {
+            out[0] = 0;
+            if (strcmp(c, ".")) {
+                strcpy(out, c);
+                strcat(out, "/");
+            }
+            strcat(out, sfn);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* 3 bits to 8 */
+static uint8_t x3(uint8_t v)
+{
+    return (v << 5) | (v << 2) | (v >> 1);
+}
+
+static void pal_nex(uint8_t i, uint8_t b0, uint8_t b1) /* a Next palette entry: RRRGGGBB, then blue's low bit */
+{
+    IMP_PAL[i * 3 + 0] = x3(b0 >> 5);
+    IMP_PAL[i * 3 + 1] = x3((b0 >> 2) & 7);
+    IMP_PAL[i * 3 + 2] = x3(((b0 & 3) << 1) | (b1 & 1));
+}
+
+/* The NEX's loading screen: sets up the picture's size and place, and the palette. */
+static uint8_t imp_open_nex(uint32_t *off)
+{
+    uint8_t *b = imp_buf, f, i, v, pal;
+    uint16_t k, m;
+    if (esx_f_read(imp_fh, b, 16) != 16 || memcmp(b, "Next", 4))
+        return 0;
+    f = b[10];
+    imp_w = 256;
+    imp_h = 192;
+    imp_ula = 0;
+    if (!(f & 3)) {
+        if (!(f & 4))
+            return 0; /* none, or only a screen this does not read */
+        imp_w = 128;
+        imp_h = 96;
+    }
+    if (f & 1)
+        imp_ula = 0;
+    else if (f & 2)
+        imp_ula = 1;
+    imp_topdown = 1;
+    imp_bpp = 8;
+    imp_stride = imp_w;
+    pal = (f & 5) && !(f & 0x80); /* a palette follows the header */
+    *off = pal ? 1024 : 512;
+    imp_off = *off;
+    if (imp_ula) { /* the 16 Spectrum colours: index = bright * 8 + colour */
+        for (i = 0; i < 16; i++) {
+            v = i & 8 ? 255 : 197;
+            IMP_PAL[i * 3 + 0] = i & 2 ? v : 0;
+            IMP_PAL[i * 3 + 1] = i & 4 ? v : 0;
+            IMP_PAL[i * 3 + 2] = i & 1 ? v : 0;
+        }
+    } else if (pal) {
+        esx_f_seek(imp_fh, 512, ESX_SEEK_SET);
+        for (k = 0; k < 256; k += 120) {
+            m = 256 - k > 120 ? 120 : 256 - k;
+            if (esx_f_read(imp_fh, b, m * 2) != m * 2)
+                return 0;
+            for (i = 0; i < m; i++)
+                pal_nex(k + i, b[i * 2], b[i * 2 + 1]);
+        }
+    } else { /* no palette in the file: the default one */
+        k = 0;
+        do
+            pal_nex(k, k, k & 3 ? 1 : 0);
+        while (++k < 256);
+    }
+    return 1;
+}
+
+/* A .bmp: sets up the same, from its headers. */
+static uint8_t imp_open_bmp(uint32_t *offp)
+{
     uint8_t *b = imp_buf;
     uint16_t dib, clr, i, n;
     uint32_t off;
     int32_t h32;
-    imp_e = e;
-    ent_get(base_cur, e, &imp_ent);
-    path[0] = 0;
-    dir_path(dirs_cur, imp_ent.dir, path);
-    if (!find_sidecar(path, imp_ent.title, sfn)) {
-        BIT_SET(imp_bad, e);
+    imp_ula = 0;
+    if (esx_f_read(imp_fh, b, 54) != 54 || b[0] != 'B' || b[1] != 'M')
         return 0;
-    }
-    if (imp_ent.dir)
-        strcat(path, "/");
-    else
-        path[0] = 0;
-    strcat(path, sfn);
-    imp_fh = esx_f_open(path, ESX_MODE_R | ESX_MODE_OPEN_EXIST);
-    if (imp_fh == 0xff) {
-        BIT_SET(imp_bad, e);
-        return 0;
-    }
-    imp_active = 1;
-    if (esx_f_read(imp_fh, b, 54) != 54 || b[0] != 'B' || b[1] != 'M') {
-        imp_fail();
-        return 0;
-    }
     off = u32le(b + 10);
     dib = (uint16_t)u32le(b + 14);
     imp_w = (uint16_t)u32le(b + 18);
@@ -1117,10 +1233,8 @@ static uint8_t imp_start(uint16_t e)
     imp_topdown = h32 < 0;
     imp_h = (uint16_t)(h32 < 0 ? -h32 : h32);
     if (dib < 40 || u32le(b + 30) > 3 || u32le(b + 30) == 1 || u32le(b + 30) == 2 || (imp_bpp != 8 && imp_bpp != 24 && imp_bpp != 32) ||
-        imp_w < 8 || imp_w > 2048 || imp_h < 8 || imp_h > 2048) {
-        imp_fail();
+        imp_w < 8 || imp_w > 2048 || imp_h < 8 || imp_h > 2048)
         return 0;
-    }
     if (imp_bpp == 8) { /* palette: B,G,R,0 quads after the headers */
         n = clr ? clr : 256;
         if (n > 256)
@@ -1128,10 +1242,8 @@ static uint8_t imp_start(uint16_t e)
         esx_f_seek(imp_fh, 14UL + dib, ESX_SEEK_SET);
         for (i = 0; i < n; i += 60) { /* 60 quads = 240 bytes */
             uint16_t k, m = n - i > 60 ? 60 : n - i;
-            if (esx_f_read(imp_fh, b, m * 4) != m * 4) {
-                imp_fail();
+            if (esx_f_read(imp_fh, b, m * 4) != m * 4)
                 return 0;
-            }
             for (k = 0; k < m; k++) {
                 IMP_PAL[(i + k) * 3 + 0] = b[k * 4 + 2];
                 IMP_PAL[(i + k) * 3 + 1] = b[k * 4 + 1];
@@ -1140,6 +1252,38 @@ static uint8_t imp_start(uint16_t e)
         }
     }
     imp_stride = imp_bpp == 8 ? ((uint32_t)imp_w + 3) & ~3UL : imp_bpp == 24 ? ((uint32_t)imp_w * 3 + 3) & ~3UL : (uint32_t)imp_w * 4;
+    *offp = off;
+    return 1;
+}
+
+static uint8_t imp_start(uint16_t e)
+{
+    char *path = pbuf;
+    uint32_t off;
+    imp_e = e;
+    ent_get(base_cur, e, &imp_ent);
+    imp_nex = !imp_ent.stime && !imp_ent.sdate; /* no .bmp found by the scan: the game's own loading screen */
+    if (imp_nex) {
+        path[0] = 0;
+        if (imp_ent.dir) {
+            dir_path(dirs_cur, imp_ent.dir, path);
+            strcat(path, "/");
+        }
+        strcat(path, imp_ent.file);
+    } else if (!find_pic(path)) {
+        BIT_SET(imp_bad, e);
+        return 0;
+    }
+    imp_fh = esx_f_open(path, ESX_MODE_R | ESX_MODE_OPEN_EXIST);
+    if (imp_fh == 0xff) {
+        BIT_SET(imp_bad, e);
+        return 0;
+    }
+    imp_active = 1;
+    if (!(imp_nex ? imp_open_nex(&off) : imp_open_bmp(&off))) {
+        imp_fail();
+        return 0;
+    }
     imp_ch = imp_w / 2 < imp_h ? imp_w / 2 : imp_h; /* the middle band, 2:1 like the thumbnail */
     imp_y0 = (imp_h - imp_ch) / 2;
     imp_r = imp_topdown ? imp_y0 : imp_h - imp_y0 - imp_ch; /* file rows to read: bottom-up files go backwards */
@@ -1216,9 +1360,9 @@ static void imp_band_done(void)
 static void imp_finish(void)
 {
     uint8_t hd[2];
-    static char title[ART_TITLE];
+    char *title = sbuf;
     uint16_t stamp[2], *sp;
-    memset(title, 0, sizeof title);
+    memset(title, 0, ART_TITLE);
     strcpy(title, imp_ent.title);
     stamp[0] = imp_ent.stime;
     stamp[1] = imp_ent.sdate;
@@ -1241,6 +1385,26 @@ static void imp_finish(void)
     ent_ptr(base_cur, imp_e)->art = imp_rec;
     BIT_CLR(art_done, imp_e); /* so it is shown */
     imp_abort();
+}
+
+/* One row of a ULA screen as 256 palette indexes (bright * 8 + colour) in imp_buf: its bitmap and attribute rows are far apart. */
+static uint8_t ula_row(uint8_t y)
+{
+    uint8_t *bm = (uint8_t *)bounce, *at = bm + 32, x, bit, a, ink, paper;
+    esx_f_seek(imp_fh, imp_off + (((uint16_t)(y & 0xc0) << 5) | ((uint16_t)(y & 7) << 8) | ((uint16_t)(y & 0x38) << 2)), ESX_SEEK_SET);
+    if (esx_f_read(imp_fh, bm, 32) != 32)
+        return 0;
+    esx_f_seek(imp_fh, imp_off + 6144 + ((uint16_t)(y >> 3) << 5), ESX_SEEK_SET);
+    if (esx_f_read(imp_fh, at, 32) != 32)
+        return 0;
+    for (x = 0; x < 32; x++) {
+        a = at[x];
+        ink = (a & 7) | ((a & 0x40) >> 3);
+        paper = ((a >> 3) & 7) | ((a & 0x40) >> 3);
+        for (bit = 0; bit < 8; bit++)
+            imp_buf[x * 8 + bit] = (bm[x] << bit) & 0x80 ? ink : paper;
+    }
+    return 1;
 }
 
 /* A few source rows. Returns after reading at most IMP_ROWS_PER_STEP rows. */
@@ -1266,8 +1430,8 @@ static void imp_step(void)
         carry = 0;
         tx = 0;
         while (remaining) {
-            len = remaining > IMP_CHUNK ? IMP_CHUNK : (uint16_t)remaining;
-            got = esx_f_read(imp_fh, imp_buf, len);
+            len = imp_ula ? 256 : remaining > IMP_CHUNK ? IMP_CHUNK : (uint16_t)remaining;
+            got = imp_ula ? (ula_row((uint8_t)y) ? 256 : 0) : esx_f_read(imp_fh, imp_buf, len);
             if (got != len) {
                 imp_fail();
                 return;
@@ -1324,8 +1488,6 @@ static uint16_t imp_pick(uint16_t first_pos)
         stime = p->stime;
         sdate = p->sdate;
         art = p->art;
-        if (!stime && !sdate)
-            continue;
         if (art == NONE16)
             return e;
         sp = art_stamp(art);
@@ -1817,9 +1979,8 @@ static void finish_scan(void)
 
 static void launch(void)
 {
-    static char cmd[13 + 4 + 1];
-    static struct entry le;
-    static char dbuf[SHORT_PATH_MAX];
+    char *cmd = cmdbuf;
+    char *dbuf = ldbuf;
     ent_get(base_cur, view_at(selected), &le);
     dir_path(dirs_cur, le.dir, dbuf);
     /* The cache can be out of date: make sure it is really there. If not, rescan instead. */

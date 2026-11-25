@@ -464,3 +464,28 @@ Fixes from running on a real Next:
 **Verified in JNext:** the centred layout, long paths and 151 folders (a GetIt-like tree), the cache round trip,
 15 games with sub-folders and pictures. **Not verified:** joystick (no way to press it in the script), the
 start-up corruption fix, any of it on hardware.
+
+## 19. Pictures from art/ folders and from NEX loading screens (round 13)
+
+Order of sources for a game: a `.bmp` beside it, a `.bmp` in an `art` folder, the NEX's own loading screen.
+
+- **Art folders are paired during the scan.** A folder called ART is not scanned for games: it is read in
+  the pairing phase only, and its `.bmp` files are matched by long name (as for beside-the-game ones) to the
+  games of its parent folder; the top-level art folder is scanned last, once all games are known, and pairs
+  with every game. A match sets the entry's time/date stamp as usual, plus `ART_FLAG` (bit 15 of the date,
+  which no real date reaches) so the importer knows to look in the art folders (`find_pic`: the game's own, then the top one).
+- **NEX screens** are used when the scan found no stamp. The header (`"Next"`, flags at 10) gives the screen: Layer 2
+  256x192 8-bit rows, or ULA (6912 bytes: bitmap rows interleaved, so two small seeks and reads per row, expanded to
+  16 Spectrum colours), or LoRes 128x96. A palette (512 bytes, two per entry) comes first for Layer 2 / LoRes unless
+  bit 7 says there is none, in which case the default palette is used. Then it is the same crop, box filter and
+  dither as a BMP, so thumbnails match `mkart.py` closely (mean channel difference 2-6 of 255 in JNext).
+  The importer now tries every game without a picture, one at a time, visible ones first; games whose NEX has no
+  screen are retried at each start (one open and a 16-byte read).
+- **Memory:** this added about 1.7 KB of code, so the build now uses `--opt-code-size --max-allocs-per-node 30000`
+  (compiling takes about 30 s) and more scratch buffers moved into the ULA bitmap ($4f00-$507f). BSS ends at $DCC3.
+- **Crop window (planned, for the EDIT screen).** The importer takes the middle 2:1 band (`imp_y0` for
+  the first row). A per-game override of the window (start row, maybe zoom) would be stored with the entry's
+  customisations and applied here; a picture of the wrong aspect would then be fixable by hand.
+
+**Verified in JNext:** art folders (top and per folder), NEX screens (Layer 2 and ULA examples) compared with
+`mkart.py`. **Not verified:** hardware, LoRes screens (no test NEX), NEX files with the default palette.

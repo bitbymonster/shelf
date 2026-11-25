@@ -41,10 +41,15 @@ with (`test/big.jds`).
 
 Shelf keeps its pictures in `shelf.art` next to `shelf.nex`: 72x36 per game, up to 1024.
 
-- **From a `.bmp` beside the game.** Put `Game Name.bmp` next to `Game Name.nex` (same long name). Shelf imports
-  it the first time it sees it, in the background, and again if the file changes. Any size up to 2048 pixels
-  square, 8-, 24- or 32-bit uncompressed BMP; the middle 2:1 band is cropped and scaled to 72x36. A BMP that is
-  already 72x36 is quickest. The header says "importing art..." while it works.
-- **From the NEX's own loading screen**, built on a PC: `tools/mkart.py GAMES_DIR` (`make art` for the test
-  games) writes a whole `shelf.art`.
-- Games with neither get a coloured tile.
+A game's picture is the first of these that exists:
+
+1. **A `.bmp` beside the game.** Put `Game Name.bmp` next to `Game Name.nex` (same long name). Shelf imports
+   it the first time it sees it, in the background, and again if the file changes. Any size up to 2048 pixels
+   square, 8-, 24- or 32-bit uncompressed BMP; the middle 2:1 band is cropped and scaled to 72x36. A BMP that is
+   already 72x36 is quickest. The header says "importing art..." while it works.
+2. **A `.bmp` in an `art` folder**: `art/Game Name.bmp` inside the game's own folder, or one `art` folder at the
+   top (beside `shelf.nex`) for every game.
+3. **The NEX's own loading screen** (Layer 2 256x192, ULA or LoRes), read straight from the file on the Next.
+   NEX files with no such screen (or HiRes, HiColour, 320x256 screens) get none. `tools/mkart.py GAMES_DIR` can
+   also build a whole `shelf.art` on a PC from the same screens.
+4. Otherwise a coloured tile.
