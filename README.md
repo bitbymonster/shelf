@@ -23,7 +23,9 @@ Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `
 | cursors | move through the grid |
 | letters, digits, space | build the filter; each space-separated word must appear in the title as a subsequence ("mnr" finds "Manic Miner") |
 | DELETE | remove the last filter character |
-| BREAK | clear the filter, or with none rescan the folders |
+| BREAK | clear the filter, or with none save and leave Shelf (a soft reset to the Next's menu) |
+| CAPS LOCK | rescan the folders |
+| joystick | directions move, fire launches |
 | EXTEND | toggle the selected game as a favourite: favourites are pinned to the top (star badge), then the sort order applies |
 | TRUE VIDEO | next sort order: name, last played, most played, folder, recently added (by the file's date) |
 | INV VIDEO | reverse the sort order |
@@ -33,7 +35,7 @@ The selected tile has a sliding, pulsing frame made of sprites. GRAPH is still f
 
 ## Library size
 
-Up to 1024 games in up to 64 folders (four levels deep). The library lives in banked memory pages, not in the
+Up to 1024 games in up to 255 folders (four levels deep). The library lives in banked memory pages, not in the
 program's 32 KB (docs/RESEARCH.md §16). `tools/mkbig.py test/big 1000` makes a fake 1000-game library to try it
 with (`test/big.jds`).
 

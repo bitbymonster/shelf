@@ -507,3 +507,18 @@ The footer's second line shows, for the selected game: `played 12x, last 24 Nov 
 - **Sort orders** are now name, last played (by the running launch number, so it works without a clock),
   most played, folder, and recently added (by the NEX file's date; implausible dates count as oldest). The new one is last
   in the list so saved sort settings keep their meaning. BSS now ends at $DE2D (about 450 bytes of stack).
+
+## 21. Leaving Shelf (round 15)
+
+- **A NEX cannot return to its caller.** nexload (nexload.asm) pushes no return address: it sets SP to the NEX's
+  header SP and enters with `rst $20` (HL = PC); only a header PC of 0 makes it return, and then without running
+  anything. Its own return path uses an `oldStack` that nothing else can reach. No documented call exists to leave a
+  running NEX for the Browser; `M_EXECCMD` runs dot commands, `M_AUTOLOAD` loads a BASIC file.
+- **What Shelf does: BREAK (with no filter) saves, closes its files, puts the hardware back and soft-resets**
+  (NextReg $02 bit 0), as candycrisis does ("a soft reset: the Next's menu"). Not a power-on reset. In JNext the
+  soft reset goes to NextZXOS's start-up; **unverified on hardware** is whether the autoexec.bas runs again after a
+  soft reset (if it does, Shelf started from the autoexec comes straight back, so the exit would need a flag, e.g.
+  a `shelf.exit` file the autoexec checks).
+- Rescan moved to CAPS LOCK. BREAK clears a filter first, so a second BREAK leaves.
+- Stack check in JNext (a write watch below $DF3F while importing, scanning and scrolling a 150-folder library): the stack never
+  got more than 177 bytes deep; BSS ends at $DE86, so about 360 bytes are free.

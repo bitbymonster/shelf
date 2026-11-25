@@ -1768,6 +1768,8 @@ static void draw_bars(void)
         tm_text(64, 1, "scanning...", T_BAR, 11);
     else if (imp_active)
         tm_text(64, 1, "importing art...", T_BAR, 16);
+    else
+        tm_text(64, 1, "BREAK: exit", T_DIM, 11);
     if (view_count) {
         ent_get(base_cur, view_at(selected), &be);
         dir_long(dirs_cur, be.dir, dbuf);
@@ -2078,6 +2080,27 @@ static void launch(void)
     rt_start();
 }
 
+/* Leave Shelf for the Next's own menu: save what is unsaved, close the files, put the hardware back, soft reset.
+ * (A NEX has no way back to its caller: nexload leaves no return address. The soft reset, NextReg $02 bit 0,
+ * is what the Next's menu itself does; it is not a power-on reset, and whether the autoexec.bas runs again is the
+ * system's business.) */
+static void quit(void)
+{
+    state_save(); /* favourites are saved as they change; this is the sort order and the counts */
+    imp_abort();
+    scan_abort();
+    if (art_fh != 0xff)
+        esx_f_close(art_fh);
+    rt_stop();
+    far_done();
+    video_done();
+    keys_give_back();
+    intrinsic_di();
+    ZXN_WRITE_REG(0x02, 0x01);
+    for (;;)
+        ;
+}
+
 /* ENTER or the joystick's fire button. launch() returns only if it failed. */
 static void launch_selected(void)
 {
@@ -2197,10 +2220,12 @@ void main(void)
                 flen = 0;
                 filter[0] = 0;
                 refresh_view(0);
-            } else if (!scanning) { /* ...or, with none, rescan the folders */
-                scan_begin();
-                draw_bars();
-            }
+            } else /* ...or, with none, leave */
+                quit();
+        }
+        if ((pressed & K_CAPS_LOCK) && !scanning) { /* rescan the folders */
+            scan_begin();
+            draw_bars();
         }
         if ((pressed & K_FIRE) && view_count)
             launch_selected();
