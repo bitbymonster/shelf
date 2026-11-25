@@ -33,7 +33,34 @@ struct cus {
 #define ART_H 36
 #define ART_THUMB ((uint8_t *)0x4000) /* 2592 bytes: the picture being shown */
 
+#define imp_buf ((uint8_t *)0x4a20)       /* 256: importer's read buffer */
+#define imp_cx ((uint8_t *)0x4b20)        /* 72: source columns that fall in each output column */
+#define imp_out ((uint8_t *)0x4b68)       /* 72 */
+#define bounce ((uint16_t *)0x4c70)       /* 128: scratch (the ULA screen's rows, here) */
+#define IMP_PAL ((uint8_t *)0x5320)       /* importer: 768 bytes, ends at $5620 */
+#define IMP_ACC ((uint16_t *)0x5620)      /* importer: 72 * 3 * 2 = 432 bytes, ends at $57D0 */
+#define ART_BYTES (ART_W * ART_H)
+#define ART_MAX 1024
+#define ART_TITLE 32
+#define ART_KEYS_OFF 8UL
+#define ART_STAMPS_OFF (ART_KEYS_OFF + (uint32_t)ART_MAX * ART_TITLE)
+#define ART_DATA_OFF (ART_STAMPS_OFF + (uint32_t)ART_MAX * 4)
+#define IMP_ROWS_PER_STEP 4
+#define IMP_CHUNK 240 /* a multiple of 1, 3 and 4 bytes per pixel */
+
+#define DLG_X 48
+#define PV_W 64 /* the dialog's preview of the whole picture: its size, and place (from the dialog's top) */
+#define PV_H 48
+#define PV_X (DLG_X + 135)
+#define PV_Y 39
+
 extern const uint8_t panel_col[8][2]; /* a panel's colour, and when selected */
 extern uint8_t edit_field, edit_pos, edit_art, edit_cropped, dlg_y; /* the dialog's state (main.c) */
+
+extern uint8_t imp_fh, imp_bpp, imp_topdown, imp_band, imp_ula, imp_pv, imp_ow, imp_oh, art_fh;
+extern uint8_t pv_state, pv_rect, rect_cr, pv_rh; /* the importer's state, and the preview's */
+extern uint32_t imp_off, imp_stride;
+extern uint16_t imp_rec, imp_w, imp_h, imp_y0, imp_ch, imp_r, imp_re, imp_rows;
+void imp_fail(void);
 
 #endif

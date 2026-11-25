@@ -37,8 +37,9 @@ The selected tile has a sliding, pulsing frame made of sprites. GRAPH is still f
 
 - **Name** (the default): a text field with an insertion point. LEFT/RIGHT move it, typing inserts (letters, digits, space; CAPS SHIFT for
   capitals), DELETE removes the character before it.
-- **Picture**: LEFT/RIGHT slide the window that is cut out of a picture of the wrong shape (it is imported again, and the
-  picture in the box changes a moment later; the small diagram shows where the window is).
+- **Picture**: on the right the whole picture (the loading screen or the .bmp, scaled to 64x48 and drawn as it is read) with
+  the window that is cut from it outlined; LEFT/RIGHT slide the window (the thumbnail on the left is imported again and
+  changes a moment later). A picture of another shape is squeezed into the 4:3 box; the outline is still right.
 - **Colour**: LEFT/RIGHT choose the tile's panel colour (eight).
 
 ENTER, EDIT or joystick fire keep the changes, BREAK puts everything back. They are saved in `shelf.cus` (up to 128 games); the

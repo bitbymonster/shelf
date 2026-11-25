@@ -385,6 +385,18 @@ void video_done(void)
     }
 }
 
+/* Invert h pixels of column x from line y (the line number wraps round the 256). */
+void l2_xor(uint16_t x, uint8_t y, uint8_t h)
+{
+    uint8_t n = y;
+    ZXN_WRITE_MMU0(L2_PAGE0 + (x >> 5));
+    while (h--) {
+        *(uint8_t *)(((x & 31) << 8) + n) ^= 0xff;
+        n++;
+    }
+    ZXN_WRITE_MMU0(0xff);
+}
+
 void l2_rect(uint16_t x, uint8_t y, uint16_t w, uint8_t h, uint8_t colour)
 {
     uint16_t x1 = x + w;

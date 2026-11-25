@@ -108,13 +108,9 @@ typedef char assert_skey_size[sizeof(struct skey) == 41 ? 1 : -1];
 /* Scratch buffers in the unused ULA bitmap ($4000-$57ff; the ULA is off), which keeps them out of the
  * program's own memory, where every byte counts. The thumbnail takes $4000-$4a1f, the importer's
  * palette and sums $5320-$57cf. The rest is here; none of these is used across a call to another user. */
-#define imp_buf ((uint8_t *)0x4a20)        /* 256: importer's read buffer */
-#define imp_cx ((uint8_t *)0x4b20)         /* 72: source columns that fall in each output column */
-#define imp_out ((uint8_t *)0x4b68)        /* 72 */
 #define imp_ent (*(struct entry *)0x4bb0)  /* 64: the game being imported (a copy: the scan cannot change it) */
 #define te (*(struct entry *)0x4bf0)       /* 64: draw_tile, scan_same */
 #define be (*(struct entry *)0x4c30)       /* 64: draw_bars, scan_same */
-#define bounce ((uint16_t *)0x4c70)        /* 128: scratch for rebuild_view, the scan, the importer's paths */
 #define dir_rank ((uint8_t *)0x4cf0)       /* 255: alphabetical place of each of cur's folders */
 #define art_done ((uint8_t *)0x4df0)       /* 128: bit set: its thumbnail is on screen in the ring */
 #define sbuf ((char *)0x4f00)              /* 32: a file name's stem (find_sidecar, pair_one), a title (attach_all, imp_finish) */
@@ -259,6 +255,10 @@ static void add_dir(const char *parent, const char *name, uint8_t depth, const c
  * already is left alone. The pictures' names go through it too, so "ManicMiner.bmp" still finds its game. */
 #define PG_OVL 83 /* bank 41's upper half: ovl.c, assembled at $E000 and paged into the window while it runs */
 void camel(char *d, const char *s, uint8_t n); /* ovl.c */
+uint8_t imp_open_nex(uint32_t *off);
+uint8_t imp_open_bmp(uint32_t *offp);
+uint8_t imp_step(void);
+void dlg_rect(void);
 static void camel_in(char *d, const char *s, uint8_t n)
 {
     far_map(PG_OVL);
@@ -754,18 +754,10 @@ static void cus_save(void)
  * count is written last, so a reset part-way through just loses that one picture.
  * Shelf keeps the titles and stamps in pages (far.h) with a hash table over the titles; a picture is
  * read when it is shown, through a buffer in the ULA bitmap area ($4000-$57FF): the ULA is off. */
-#define ART_BYTES (ART_W * ART_H)
-#define ART_MAX 1024
-#define ART_TITLE 32
-#define ART_KEYS_OFF 8UL
-#define ART_STAMPS_OFF (ART_KEYS_OFF + (uint32_t)ART_MAX * ART_TITLE)
-#define ART_DATA_OFF (ART_STAMPS_OFF + (uint32_t)ART_MAX * 4)
-#define IMP_PAL ((uint8_t *)0x5320)          /* importer: 768 bytes, ends at $5620 */
-#define IMP_ACC ((uint16_t *)0x5620)         /* importer: 72 * 3 * 2 = 432 bytes, ends at $57D0 */
 /* In the stamp page: stamps (2 words each) from 0, then the 16-bit hash of each title from ART_H16. */
 #define ART_H16 4096
 #define ART_HASH 2048 /* slots in the hash table page; a slot holds record+1, 0 = empty */
-static uint8_t art_fh = 0xff;
+uint8_t art_fh = 0xff;
 static uint16_t art_count;
 static uint8_t imp_idle;                  /* nothing to import: no need to look again until something changes */
 
@@ -1129,20 +1121,13 @@ static uint16_t selected_entry(void)
  * A game's picture comes from, in this order: a .bmp beside it, a .bmp in an art folder (its own, or the
  * top one; the scan pairs them and marks the stamp with ART_FLAG), or the loading screen inside the
  * NEX itself (Layer 2 256x192, ULA or LoRes; the screens are at fixed places in the file). */
-#define IMP_ROWS_PER_STEP 4
-#define IMP_CHUNK 240 /* a multiple of 1, 3 and 4 bytes per pixel */
-static uint8_t imp_active, imp_fh = 0xff;
+static uint8_t imp_active, imp_new, imp_nex;
 static uint16_t imp_e;
-static uint8_t imp_bpp, imp_topdown, imp_band, imp_new, imp_nex, imp_ula;
-static uint32_t imp_off; /* a ULA screen's place in the file: its rows are read one at a time */
-static uint16_t imp_rec;
-static uint16_t imp_w, imp_h, imp_y0, imp_ch, imp_r, imp_re, imp_rows;
-static uint32_t imp_stride;
-static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
-
-static uint16_t u16le(const uint8_t *p) { return p[0] | (p[1] << 8); }
-static uint32_t u32le(const uint8_t *p) { return u16le(p) | ((uint32_t)u16le(p + 2) << 16); }
-
+uint8_t imp_fh = 0xff, imp_bpp, imp_topdown, imp_band, imp_ula, imp_pv, imp_ow, imp_oh;
+uint32_t imp_off; /* a ULA screen's place in the file: its rows are read one at a time */
+uint16_t imp_rec, imp_w, imp_h, imp_y0, imp_ch, imp_r, imp_re, imp_rows;
+uint32_t imp_stride;
+uint8_t pv_state, pv_rect, rect_cr, pv_rh; /* the dialog's preview of the whole picture (below) */
 static void imp_abort(void)
 {
     if (imp_fh != 0xff)
@@ -1151,9 +1136,16 @@ static void imp_abort(void)
     imp_active = 0;
 }
 
-static void imp_fail(void)
+/* (a preview that fails says nothing about the thumbnail) */
+static void mark_bad(void)
 {
-    BIT_SET(imp_bad, imp_e);
+    if (!imp_pv)
+        BIT_SET(imp_bad, imp_e);
+}
+
+void imp_fail(void)
+{
+    mark_bad();
     imp_abort();
 }
 
@@ -1209,119 +1201,14 @@ static uint8_t find_pic(char *out)
     return 0;
 }
 
-/* 3 bits to 8 */
-static uint8_t x3(uint8_t v)
-{
-    return (v << 5) | (v << 2) | (v >> 1);
-}
-
-static void pal_nex(uint8_t i, uint8_t b0, uint8_t b1) /* a Next palette entry: RRRGGGBB, then blue's low bit */
-{
-    IMP_PAL[i * 3 + 0] = x3(b0 >> 5);
-    IMP_PAL[i * 3 + 1] = x3((b0 >> 2) & 7);
-    IMP_PAL[i * 3 + 2] = x3(((b0 & 3) << 1) | (b1 & 1));
-}
-
-/* The NEX's loading screen: sets up the picture's size and place, and the palette. */
-static uint8_t imp_open_nex(uint32_t *off)
-{
-    uint8_t *b = imp_buf, f, i, v, pal;
-    uint16_t k, m;
-    if (esx_f_read(imp_fh, b, 16) != 16 || memcmp(b, "Next", 4))
-        return 0;
-    f = b[10];
-    imp_w = 256;
-    imp_h = 192;
-    imp_ula = 0;
-    if (!(f & 3)) {
-        if (!(f & 4))
-            return 0; /* none, or only a screen this does not read */
-        imp_w = 128;
-        imp_h = 96;
-    }
-    if (f & 1)
-        imp_ula = 0;
-    else if (f & 2)
-        imp_ula = 1;
-    imp_topdown = 1;
-    imp_bpp = 8;
-    imp_stride = imp_w;
-    pal = (f & 5) && !(f & 0x80); /* a palette follows the header */
-    *off = pal ? 1024 : 512;
-    imp_off = *off;
-    if (imp_ula) { /* the 16 Spectrum colours: index = bright * 8 + colour */
-        for (i = 0; i < 16; i++) {
-            v = i & 8 ? 255 : 197;
-            IMP_PAL[i * 3 + 0] = i & 2 ? v : 0;
-            IMP_PAL[i * 3 + 1] = i & 4 ? v : 0;
-            IMP_PAL[i * 3 + 2] = i & 1 ? v : 0;
-        }
-    } else if (pal) {
-        esx_f_seek(imp_fh, 512, ESX_SEEK_SET);
-        for (k = 0; k < 256; k += 120) {
-            m = 256 - k > 120 ? 120 : 256 - k;
-            if (esx_f_read(imp_fh, b, m * 2) != m * 2)
-                return 0;
-            for (i = 0; i < m; i++)
-                pal_nex(k + i, b[i * 2], b[i * 2 + 1]);
-        }
-    } else { /* no palette in the file: the default one */
-        k = 0;
-        do
-            pal_nex(k, k, k & 3 ? 1 : 0);
-        while (++k < 256);
-    }
-    return 1;
-}
-
-/* A .bmp: sets up the same, from its headers. */
-static uint8_t imp_open_bmp(uint32_t *offp)
-{
-    uint8_t *b = imp_buf;
-    uint16_t dib, clr, i, n;
-    uint32_t off;
-    int32_t h32;
-    imp_ula = 0;
-    if (esx_f_read(imp_fh, b, 54) != 54 || b[0] != 'B' || b[1] != 'M')
-        return 0;
-    off = u32le(b + 10);
-    dib = (uint16_t)u32le(b + 14);
-    imp_w = (uint16_t)u32le(b + 18);
-    h32 = (int32_t)u32le(b + 22);
-    imp_bpp = b[28];
-    clr = u16le(b + 46);
-    imp_topdown = h32 < 0;
-    imp_h = (uint16_t)(h32 < 0 ? -h32 : h32);
-    if (dib < 40 || u32le(b + 30) > 3 || u32le(b + 30) == 1 || u32le(b + 30) == 2 || (imp_bpp != 8 && imp_bpp != 24 && imp_bpp != 32) ||
-        imp_w < 8 || imp_w > 2048 || imp_h < 8 || imp_h > 2048)
-        return 0;
-    if (imp_bpp == 8) { /* palette: B,G,R,0 quads after the headers */
-        n = clr ? clr : 256;
-        if (n > 256)
-            n = 256;
-        esx_f_seek(imp_fh, 14UL + dib, ESX_SEEK_SET);
-        for (i = 0; i < n; i += 60) { /* 60 quads = 240 bytes */
-            uint16_t k, m = n - i > 60 ? 60 : n - i;
-            if (esx_f_read(imp_fh, b, m * 4) != m * 4)
-                return 0;
-            for (k = 0; k < m; k++) {
-                IMP_PAL[(i + k) * 3 + 0] = b[k * 4 + 2];
-                IMP_PAL[(i + k) * 3 + 1] = b[k * 4 + 1];
-                IMP_PAL[(i + k) * 3 + 2] = b[k * 4];
-            }
-        }
-    }
-    imp_stride = imp_bpp == 8 ? ((uint32_t)imp_w + 3) & ~3UL : imp_bpp == 24 ? ((uint32_t)imp_w * 3 + 3) & ~3UL : (uint32_t)imp_w * 4;
-    *offp = off;
-    return 1;
-}
-
-static uint8_t imp_start(uint16_t e)
+static uint8_t imp_start(uint16_t e, uint8_t pv)
 {
     char *path = pbuf;
     uint32_t off;
     imp_e = e;
-    BIT_CLR(imp_redo, e);
+    imp_pv = pv;
+    if (!pv)
+        BIT_CLR(imp_redo, e);
     ent_get(base_cur, e, &imp_ent);
     imp_nex = !imp_ent.stime && !imp_ent.sdate; /* no .bmp found by the scan: the game's own loading screen */
     if (imp_nex) {
@@ -1333,41 +1220,49 @@ static uint8_t imp_start(uint16_t e)
         strcat(path, imp_ent.file);
         strcat(path, ".nex");
     } else if (!find_pic(path)) {
-        BIT_SET(imp_bad, e);
+        mark_bad();
         return 0;
     }
     imp_fh = esx_f_open(path, ESX_MODE_R | ESX_MODE_OPEN_EXIST);
     if (imp_fh == 0xff) {
-        BIT_SET(imp_bad, e);
+        mark_bad();
         return 0;
     }
     imp_active = 1;
+    far_map(PG_OVL);
     if (!(imp_nex ? imp_open_nex(&off) : imp_open_bmp(&off))) {
         imp_fail();
         return 0;
     }
+    imp_ow = pv ? PV_W : ART_W;
+    imp_oh = pv ? PV_H : ART_H;
     imp_ch = imp_w / 2 < imp_h ? imp_w / 2 : imp_h; /* the middle band, 2:1 like the thumbnail */
     imp_y0 = imp_ent.spare >> 8 ? (imp_h - imp_ch) * ((imp_ent.spare >> 8) - 1) / 16 : (imp_h - imp_ch) / 2; /* the window: the middle, or as set in the edit screen */
+    if (pv) { /* the whole picture; the band's share of it is what the dialog outlines */
+        pv_rh = (uint8_t)(imp_ch * (uint32_t)PV_H / imp_h);
+        imp_ch = imp_h;
+        imp_y0 = 0;
+    }
     imp_r = imp_topdown ? imp_y0 : imp_h - imp_y0 - imp_ch; /* file rows to read: bottom-up files go backwards */
     imp_re = imp_r + imp_ch;
-    memset(imp_cx, 0, ART_W);
+    memset(imp_cx, 0, imp_ow);
     {
         uint16_t sx, carry = 0;
         uint8_t tx = 0;
         for (sx = 0; sx < imp_w; sx++) {
             imp_cx[tx]++;
-            carry += ART_W;
+            carry += imp_ow;
             if (carry >= imp_w) {
                 carry -= imp_w;
                 tx++;
             }
         }
     }
-    memset(IMP_ACC, 0, ART_W * 6);
+    memset(IMP_ACC, 0, imp_ow * 6);
     imp_band = 0xff;
     imp_rows = 0;
     esx_f_seek(imp_fh, off + (uint32_t)imp_r * imp_stride, ESX_SEEK_SET);
-    imp_new = imp_ent.art == NONE16;
+    imp_new = !pv && imp_ent.art == NONE16;
     if (imp_new) {
         if (art_count >= ART_MAX) {
             imp_fail();
@@ -1393,37 +1288,17 @@ static uint8_t imp_start(uint16_t e)
     return 1;
 }
 
-/* A band of source rows is complete: turn it into one output row and write it to the atlas. */
-static void imp_band_done(void)
-{
-    uint8_t tx, v, brow = imp_band;
-    uint16_t n, r, g, b, bay;
-    for (tx = 0; tx < ART_W; tx++) {
-        n = (uint16_t)imp_cx[tx] * imp_rows;
-        if (!n)
-            n = 1;
-        r = (IMP_ACC[(tx) * 3 + 0] / n) * 4 + 2; /* back to 8 bits */
-        g = (IMP_ACC[(tx) * 3 + 1] / n) * 4 + 2;
-        b = (IMP_ACC[(tx) * 3 + 2] / n) * 4 + 2;
-        bay = bayer[brow & 3][tx & 3] * 2 + 1;
-        r = (r * 224 + bay * 255) / 8160;
-        g = (g * 224 + bay * 255) / 8160;
-        b = (b * 96 + bay * 255) / 8160;
-        v = ((r > 7 ? 7 : r) << 5) | ((g > 7 ? 7 : g) << 2) | (b > 3 ? 3 : b);
-        imp_out[tx] = v == 0xe3 ? 0xe7 : v; /* 0xE3 is Layer 2's transparent colour */
-    }
-    esx_f_seek(art_fh, ART_DATA_OFF + (uint32_t)imp_rec * ART_BYTES + (uint32_t)brow * ART_W, ESX_SEEK_SET);
-    esx_f_write(art_fh, imp_out, ART_W);
-    memset(IMP_ACC, 0, ART_W * 6);
-    imp_rows = 0;
-}
-
 /* The picture is complete: record its title and stamp, then (last) the count. */
 static void imp_finish(void)
 {
     uint8_t hd[2];
     char *title = sbuf;
     uint16_t stamp[2], *sp;
+    if (imp_pv) { /* the dialog's preview is on the screen */
+        pv_state = 2;
+        imp_abort();
+        return;
+    }
     memset(title, 0, ART_TITLE);
     strcpy(title, imp_ent.title);
     stamp[0] = imp_ent.stime;
@@ -1447,88 +1322,6 @@ static void imp_finish(void)
     ent_ptr(base_cur, imp_e)->art = imp_rec;
     BIT_CLR(art_done, imp_e); /* so it is shown */
     imp_abort();
-}
-
-/* One row of a ULA screen as 256 palette indexes (bright * 8 + colour) in imp_buf: its bitmap and attribute rows are far apart. */
-static uint8_t ula_row(uint8_t y)
-{
-    uint8_t *bm = (uint8_t *)bounce, *at = bm + 32, x, bit, a, ink, paper;
-    esx_f_seek(imp_fh, imp_off + (((uint16_t)(y & 0xc0) << 5) | ((uint16_t)(y & 7) << 8) | ((uint16_t)(y & 0x38) << 2)), ESX_SEEK_SET);
-    if (esx_f_read(imp_fh, bm, 32) != 32)
-        return 0;
-    esx_f_seek(imp_fh, imp_off + 6144 + ((uint16_t)(y >> 3) << 5), ESX_SEEK_SET);
-    if (esx_f_read(imp_fh, at, 32) != 32)
-        return 0;
-    for (x = 0; x < 32; x++) {
-        a = at[x];
-        ink = (a & 7) | ((a & 0x40) >> 3);
-        paper = ((a >> 3) & 7) | ((a & 0x40) >> 3);
-        for (bit = 0; bit < 8; bit++)
-            imp_buf[x * 8 + bit] = (bm[x] << bit) & 0x80 ? ink : paper;
-    }
-    return 1;
-}
-
-/* A few source rows. Returns after reading at most IMP_ROWS_PER_STEP rows. */
-static void imp_step(void)
-{
-    uint8_t k, tx, bytespp = imp_bpp >> 3;
-    uint16_t y, ty, sx, carry, len, got, px, i;
-    uint32_t remaining, pixbytes;
-    const uint8_t *p;
-    uint8_t cr, cg, cb;
-    for (k = 0; k < IMP_ROWS_PER_STEP && imp_r < imp_re; k++, imp_r++) {
-        y = imp_topdown ? imp_r : imp_h - 1 - imp_r;
-        ty = ((y - imp_y0) * ART_H) / imp_ch;
-        if (ty != imp_band) {
-            if (imp_band != 0xff)
-                imp_band_done();
-            imp_band = (uint8_t)ty;
-        }
-        imp_rows++;
-        remaining = imp_stride;
-        pixbytes = (uint32_t)imp_w * bytespp;
-        sx = 0;
-        carry = 0;
-        tx = 0;
-        while (remaining) {
-            len = imp_ula ? 256 : remaining > IMP_CHUNK ? IMP_CHUNK : (uint16_t)remaining;
-            got = imp_ula ? (ula_row((uint8_t)y) ? 256 : 0) : esx_f_read(imp_fh, imp_buf, len);
-            if (got != len) {
-                imp_fail();
-                return;
-            }
-            remaining -= len;
-            px = pixbytes ? (pixbytes > len ? len : (uint16_t)pixbytes) / bytespp : 0;
-            pixbytes -= (uint32_t)px * bytespp;
-            p = imp_buf;
-            for (i = 0; i < px; i++, sx++) {
-                if (bytespp == 1) {
-                    cr = IMP_PAL[(*p) * 3 + 0];
-                    cg = IMP_PAL[(*p) * 3 + 1];
-                    cb = IMP_PAL[(*p) * 3 + 2];
-                } else {
-                    cb = p[0];
-                    cg = p[1];
-                    cr = p[2];
-                }
-                p += bytespp;
-                IMP_ACC[(tx) * 3 + 0] += cr >> 2;
-                IMP_ACC[(tx) * 3 + 1] += cg >> 2;
-                IMP_ACC[(tx) * 3 + 2] += cb >> 2;
-                carry += ART_W;
-                if (carry >= imp_w) {
-                    carry -= imp_w;
-                    tx++;
-                }
-            }
-        }
-    }
-    if (imp_r >= imp_re) {
-        if (imp_band != 0xff)
-            imp_band_done();
-        imp_finish();
-    }
 }
 
 /* The next game whose .bmp has not been imported yet (or has changed since), nearest the top of the
@@ -2197,6 +1990,10 @@ static void edit_pump(void)
 {
     if (edit_load())
         ovl_draw(0);
+    if (pv_state == 2 && !pv_rect) { /* the preview is complete: outline the window on it */
+        far_map(PG_OVL);
+        dlg_rect();
+    }
 }
 
 static void edit_begin(void)
@@ -2218,6 +2015,7 @@ static void edit_begin(void)
         strcpy(ec.name, etitle);
     edit_old = ec;
     edit_made = 0;
+    pv_state = pv_rect = 0;
     edit_field = 0;
     edit_pos = strlen(ec.name);
     dlg_y = scroll_px + 32;
@@ -2242,6 +2040,9 @@ static void edit_end(uint8_t keep)
         }
     } else
         cus_save();
+    if (imp_active && imp_pv) /* it draws on the screen */
+        imp_abort();
+    imp_pv = 0;
     edit_on = 0;
     draw_all(); /* the grid again, and the frame */
 }
@@ -2255,7 +2056,7 @@ static void edit_done(uint8_t r)
         if (edit_cropped) { /* a new window: import again */
             BIT_SET(imp_redo, edit_e);
             imp_idle = 0;
-            if (imp_active && imp_e == edit_e)
+            if (imp_active && imp_e == edit_e && !imp_pv)
                 imp_abort();
         }
         edit_sync();
@@ -2298,17 +2099,26 @@ static void imp_work(void)
     uint8_t was = imp_active;
     uint16_t e;
     if (!imp_active) {
-        if (imp_idle)
-            return;
-        e = imp_pick((scroll_px / CELL_H) * GRID_COLS);
-        if (e == NONE16) {
-            imp_idle = 1;
-            return;
+        if (edit_on && !pv_state) { /* the dialog's preview of the whole picture comes first */
+            pv_state = 3;           /* (until it has started) */
+            if (imp_start(edit_e, 1))
+                pv_state = 1;
+        } else {
+            if (imp_idle)
+                return;
+            e = imp_pick((scroll_px / CELL_H) * GRID_COLS);
+            if (e == NONE16) {
+                imp_idle = 1;
+                return;
+            }
+            if (!imp_start(e, 0))
+                return;
         }
-        if (!imp_start(e))
-            return;
-    } else
-        imp_step();
+    } else {
+        far_map(PG_OVL);
+        if (imp_step())
+            imp_finish();
+    }
     if (was != imp_active) /* started or finished: the header says which */
         draw_bars();
 }

@@ -42,6 +42,8 @@ void video_frame_colour(uint8_t phase); /* pulses between yellow and white as ph
 void l2_blit_cols(uint16_t x, uint8_t y, uint8_t w, uint8_t h, const uint8_t *src);
 /* The same for a picture stored row by row (w bytes per row). */
 void l2_blit_rows(uint16_t x, uint8_t y, uint8_t w, uint8_t h, const uint8_t *src);
+/* Invert h pixels in column x, from line y on (wrapping round the 256 lines). */
+void l2_xor(uint16_t x, uint8_t y, uint8_t h);
 void l2_rect(uint16_t x, uint8_t y, uint16_t w, uint8_t h, uint8_t colour);
 
 void tm_clear(void);

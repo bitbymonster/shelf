@@ -590,5 +590,15 @@ the window). It shares definitions with main.c through `src/shelf.h`. (`#pragma 
 reliably: the section ended up on the wrong functions. Use a file of its own.) Bank 41 has 6.5K free for more of this.
 The cost of a call is one NextReg write.
 
-Not done yet: showing the whole loading screen with the crop rectangle on it (needs the importer to make a small copy of the
-whole source), and choosing a picture file by hand. The crop diagram in the Picture row is a stand-in.
+**The preview of the whole picture.** The importer takes a `pv` flag: `imp_start(e, 1)` reads the entire source (not the band),
+scales it to 64x48 (`imp_ow`, `imp_oh`) and `imp_band_done` writes each finished row straight into the dialog's place on Layer 2
+(`PV_X`, `PV_Y`; one row per call, so the ring wrap needs no care) instead of to `shelf.art`. It runs first in `imp_work` once the
+dialog is open (`pv_state` 0 none, 1 running, 2 done, 3 failed); a failing preview does not mark the thumbnail bad, a changed crop does
+not abort it, and closing the dialog aborts it, since it draws on the screen. When it is done the window is outlined with
+`l2_xor` (inverts pixels, so drawing it again erases it: no copy of the picture is kept; the outline's height is
+`pv_rh` = the band's share of the picture, its place follows the crop value like the importer's `imp_y0`).
+To make room the parts of the importer that only read and scale (`imp_open_nex`, `imp_open_bmp`, `ula_row`, `imp_band_done`,
+`imp_step`) moved to ovl.c; `imp_step` returns 1 when the picture is complete and `imp_work` calls `imp_finish` (it uses the
+window). Bank 41 has 3K left, the program 2.8K.
+
+Not done yet: choosing a picture file by hand.
