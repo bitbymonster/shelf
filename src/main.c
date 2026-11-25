@@ -1641,8 +1641,10 @@ static void draw_bars(void)
             *put_date(buf + 5, be.fdate) = 0;
             tm_text(44, 3, buf, T_DIM, 20);
         }
-        if (be.fav)
-            tm_text(66, 3, "* favourite", T_HILITE, 11);
+        /* where the picture came from, or why there is none (a .bmp that could not be read shows here) */
+        tm_text(62, 3, be.spare & 0x20 ? "pic: chosen" : be.art != NONE16 ? (be.stime | be.sdate ? "pic: .bmp" : "pic: NEX screen") :
+                       BIT_GET(imp_bad, view_at(selected)) ? (be.stime | be.sdate ? "pic: .bmp unreadable" : "pic: none in NEX") :
+                       be.stime | be.sdate ? "pic: waiting" : "pic: none yet", T_DIM, 18);
     } else
         tm_text(2, 2, !cur_count ? (scanning ? "Looking..." : "No .nex files found") : "No matches", T_WHITE, 40);
     tm_target(0);

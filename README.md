@@ -58,6 +58,9 @@ with (`test/big.jds`).
 
 ## Thumbnails
 
+The footer's last line says where the selected game's picture came from (`pic: .bmp`, `pic: NEX screen`, `pic: chosen`) or why it has
+none (`pic: .bmp unreadable`, `pic: none in NEX`, `pic: waiting`, `pic: none yet`).
+
 Shelf keeps its pictures in `shelf.art` next to `shelf.nex`: 72x36 per game, up to 1024.
 
 A game's picture is the first of these that exists:
