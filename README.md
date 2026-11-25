@@ -23,8 +23,7 @@ Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `
 | cursors | move through the grid |
 | letters, digits, space | build the filter; each space-separated word must appear in the title as a subsequence ("mnr" finds "Manic Miner") |
 | DELETE | remove the last filter character |
-| BREAK | clear the filter, or with none save and leave Shelf (a soft reset to the Next's menu) |
-| CAPS LOCK | rescan the folders |
+| BREAK | clear the filter, or with none rescan the folders |
 | joystick | directions move, fire launches |
 | EXTEND | toggle the selected game as a favourite: favourites are pinned to the top (star badge), then the sort order applies |
 | TRUE VIDEO | next sort order: name, last played, most played, folder, recently added (by the file's date) |

@@ -2,7 +2,7 @@
 #include <string.h>
 #include <z80.h>
 #include "video.h"
-#include "font8x8.h"
+#include "far.h"
 
 #define NR_CPU_SPEED 0x07
 #define NR_L2_BANK 0x12
@@ -61,19 +61,12 @@ static void pal_set(uint8_t first, const uint8_t *rgb, uint8_t n)
         ZXN_WRITE_REG(NR_PAL_VALUE8, *rgb++);
 }
 
+/* The tile patterns (4bpp, from the font) come ready made in bank 40 (src/tiles.asm, made by tools/mktiles.py). */
+#define PG_TILES 80
 static void build_tiles(void)
 {
-    uint8_t *t = (uint8_t *)TM_DEFS_ADDR;
-    uint16_t i;
-    uint8_t r, b;
-    for (i = 0; i < 96; i++)
-        for (r = 0; r < 8; r++) {
-            b = font8x8[i * 8 + r];
-            *t++ = ((b & 0x80) ? 0x10 : 0) | ((b & 0x40) ? 0x01 : 0);
-            *t++ = ((b & 0x20) ? 0x10 : 0) | ((b & 0x10) ? 0x01 : 0);
-            *t++ = ((b & 0x08) ? 0x10 : 0) | ((b & 0x04) ? 0x01 : 0);
-            *t++ = ((b & 0x02) ? 0x10 : 0) | ((b & 0x01) ? 0x01 : 0);
-        }
+    far_map(PG_TILES);
+    memcpy((void *)TM_DEFS_ADDR, FAR_WIN, 96 * 32);
 }
 
 

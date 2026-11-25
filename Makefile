@@ -7,8 +7,8 @@ CFLAGS = +zxn -vn -clib=sdcc_iy -startup=31 -SO3 -Cs"--opt-code-size --max-alloc
 # The program lives in $8000-$DFFF; $E000-$FFFF is the paging window (src/far.h).
 SHELF_FLAGS = $(CFLAGS) -pragma-define:CRT_ORG_CODE=0x8000 -pragma-define:REGISTER_SP=0xdff0 -pragma-define:CLIB_MALLOC_HEAP_SIZE=0 -pragma-define:CLIB_STDIO_HEAP_SIZE=0
 
-build/shelf.nex: src/video.c src/video.h src/font8x8.h src/far.c src/far.h src/isr.asm src/main.c | build
-	$(Z88DK)/bin/zcc $(SHELF_FLAGS) -m src/main.c src/video.c src/far.c src/isr.asm -o build/shelf -create-app
+build/shelf.nex: src/video.c src/video.h src/font8x8.h src/far.c src/far.h src/isr.asm src/tiles.asm src/main.c | build
+	$(Z88DK)/bin/zcc $(SHELF_FLAGS) -m src/main.c src/video.c src/far.c src/isr.asm src/tiles.asm -o build/shelf -create-app
 
 build:
 	mkdir -p build
