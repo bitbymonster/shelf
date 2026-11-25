@@ -28,9 +28,17 @@ Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `
 | EXTEND | toggle the selected game as a favourite: favourites are pinned to the top (star badge), then the sort order applies |
 | TRUE VIDEO | next sort order: name, last played, most played, folder, recently added (by the file's date) |
 | INV VIDEO | reverse the sort order |
+| EDIT | the edit screen for the selected game (below) |
 | ENTER | launch (records last-launched and launch count in `shelf.dat` first) |
 
-The selected tile has a sliding, pulsing frame made of sprites. GRAPH is still free (grouping, favourites). EDIT is kept for customising an entry: panel colour, a full display name when the file name is abbreviated.
+The selected tile has a sliding, pulsing frame made of sprites. GRAPH is still free (grouping).
+
+**Edit screen** (EDIT; the header changes, the tile updates as you go): LEFT/RIGHT change the panel colour (eight),
+UP/DOWN move the window of the picture that is cut out of it (for a picture of the wrong shape: it is imported
+again, so the tile changes a moment later), and typing changes the display name (letters, digits and space;
+CAPS SHIFT for capitals; DELETE). ENTER, EDIT or joystick fire keep the changes, BREAK puts everything back. They
+are saved in `shelf.cus` (up to 128 games); the file name on the card is never touched, and sorting and
+filtering still use it.
 
 ## Library size
 

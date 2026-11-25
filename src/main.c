@@ -106,7 +106,7 @@ struct entry {
     uint32_t key;                   /* 54 hash of "folder/FILE.NEX" (the history is kept under it) */
     uint16_t h16;                   /* 58 hash16 of the title */
     uint16_t fdate;                 /* 60 the NEX file's own date (FAT format) */
-    uint16_t spare;                 /* 62 */
+    uint16_t spare;                 /* 62 customisation (run time, from shelf.cus): colour 0-7 | 0x10 = has its own name | crop << 8 */
 };
 struct skey { /* the first part of an entry: what sorting looks at */
     char title[LFN_SHOW + 1];
@@ -139,6 +139,10 @@ typedef char assert_skey_size[sizeof(struct skey) == 41 ? 1 : -1];
 #define cmdbuf ((char *)0x5010)            /* 18: launch's command */
 #define home ((char *)0x5030)              /* 48: the folder Shelf started in; a failed launch may leave us elsewhere */
 #define scan_path ((char *)0x5060)         /* 32: the folder being scanned */
+#define ec (*(struct cus *)0x5120)         /* 37: the edit screen's working copy of a customisation */
+#define edit_old (*(struct cus *)0x5150)   /* 37: ...and the one it started from */
+#define etitle ((char *)0x5180)            /* 32: the game's own title */
+#define imp_redo ((uint8_t *)0x51b0)       /* 128: bit set: import this picture again (its crop changed) */
 #define imp_bad ((uint8_t *)0x4e70)        /* 128: bit set: a picture that could not be imported; not tried again this run */
 
 /* The folders found, in two pages per set (cur and nxt, as with the entries): the 8.3 path of each, 32
@@ -613,31 +617,19 @@ static struct rec *find_rec(uint32_t key) /* in the window: use at once */
 
 static void state_load(void)
 {
-    uint8_t h = esx_f_open("shelf.dat", ESX_MODE_R | ESX_MODE_OPEN_EXIST), hd[10], old;
+    uint8_t h = esx_f_open("shelf.dat", ESX_MODE_R | ESX_MODE_OPEN_EXIST), hd[10];
     uint16_t n = 0, ok = 0;
     memset(&st, 0, sizeof st);
     rec_hash_build(); /* empty */
     if (h == 0xff)
         return;
-    if (esx_f_read(h, hd, 10) == 10 && (!memcmp(hd, "SHL4", 4) || !memcmp(hd, "SHL3", 4) || !memcmp(hd, "SHL2", 4))) {
-        old = hd[3] == '2';
+    if (esx_f_read(h, hd, 10) == 10 && !memcmp(hd, "SHL4", 4)) {
         st.seq = hd[4] | (hd[5] << 8);
-        n = old ? hd[6] : (hd[6] | (hd[7] << 8));
-        st.sort = old ? hd[7] : hd[8];
-        st.rev = old ? hd[8] : hd[9];
-        if (n <= MAX_STATE) {
-            if (hd[3] == '4')
-                ok = far_io(h, PG_STATE, 0, n * REC_SIZE, 0);
-            else { /* the older files have records without a date */
-                uint16_t i;
-                struct rec *r;
-                for (ok = 1, i = 0; ok && i < n; i++) {
-                    r = recs() + i;
-                    memset(r, 0, sizeof *r);
-                    ok = esx_f_read(h, r, 9) == 9;
-                }
-            }
-        }
+        n = hd[6] | (hd[7] << 8);
+        st.sort = hd[8];
+        st.rev = hd[9];
+        if (n <= MAX_STATE)
+            ok = far_io(h, PG_STATE, 0, n * REC_SIZE, 0);
     }
     esx_f_close(h);
     if (!ok) {
@@ -712,6 +704,60 @@ static void note_launch(uint32_t key)
     if (!esx_m_getdate(&now) && sane_date(now.date, 40)) /* only if the clock looks set: from 2020 on */
         r->date = now.date;
     state_save();
+}
+
+/* ---- customisations ----
+ * shelf.cus: what the edit screen sets per game, kept under the game's key (as the history is): a panel
+ * colour, which window of the picture to take (crop) and a display name. Up to MAX_CUS games, in their own
+ * page. attach_all copies colour, crop and "has a name" into each entry's `spare`. */
+#define MAX_CUS 128
+struct cus {
+    uint32_t key;
+    uint8_t colour; /* 0-7, an index into panel_col */
+    uint8_t crop;   /* 0 = the middle; 1-17 = the window's place, from the top of the picture to the bottom */
+    char name[LFN_SHOW + 1];
+};
+static uint8_t cus_n;
+
+static struct cus *cus_at(uint8_t i)
+{
+    far_map(PG_CUS);
+    return (struct cus *)FAR_WIN + i;
+}
+
+static struct cus *cus_find(uint32_t key) /* in the window: use at once */
+{
+    uint8_t i;
+    struct cus *c = cus_at(0);
+    for (i = 0; i < cus_n; i++, c++)
+        if (c->key == key)
+            return c;
+    return 0;
+}
+
+static void cus_load(void)
+{
+    uint8_t h = esx_f_open("shelf.cus", ESX_MODE_R | ESX_MODE_OPEN_EXIST), hd[5];
+    cus_n = 0;
+    if (h == 0xff)
+        return;
+    if (esx_f_read(h, hd, 5) == 5 && !memcmp(hd, "SHC1", 4) && hd[4] <= MAX_CUS &&
+        far_io(h, PG_CUS, 0, hd[4] * sizeof(struct cus), 0))
+        cus_n = hd[4];
+    esx_f_close(h);
+}
+
+static void cus_save(void)
+{
+    uint8_t h;
+    go_home();
+    h = esx_f_open("shelf.cus", ESX_MODE_W | ESX_MODE_OPEN_CREAT_TRUNC);
+    if (h == 0xff)
+        return;
+    esx_f_write(h, "SHC1", 4);
+    esx_f_write(h, &cus_n, 1);
+    far_io(h, PG_CUS, 0, cus_n * sizeof(struct cus), 1);
+    esx_f_close(h);
 }
 
 /* ---- thumbnails ----
@@ -1020,9 +1066,10 @@ static void attach_all(void)
     uint8_t nd = dp[DIR_COUNT];
     struct rec *r;
     uint32_t key;
-    uint16_t i, a, h16, last, count;
+    uint16_t i, a, h16, last, count, sp;
     uint8_t fav, b, c;
     struct entry *e;
+    struct cus *cu;
     for (b = 0; b < nd; b++) {
         dir_rank[b] = 0;
         for (c = 0; c < nd; c++) {
@@ -1033,6 +1080,7 @@ static void attach_all(void)
     }
     memset(art_done, 0, MAX_ENTRIES / 8);
     memset(imp_bad, 0, MAX_ENTRIES / 8);
+    memset(imp_redo, 0, MAX_ENTRIES / 8);
     imp_idle = 0;
     for (i = 0; i < cur_count; i++) {
         e = ent_ptr(base_cur, i);
@@ -1044,7 +1092,11 @@ static void attach_all(void)
         count = r ? r->count : 0;
         fav = r ? r->fav : 0;
         a = art_find(title, h16);
+        sp = 0;
+        if (cus_n && (cu = cus_find(key)) != 0)
+            sp = cu->colour | (cu->name[0] ? 0x10 : 0) | ((uint16_t)cu->crop << 8);
         e = ent_ptr(base_cur, i);
+        e->spare = sp;
         e->last = last;
         e->count = count;
         e->fav = fav;
@@ -1294,6 +1346,7 @@ static uint8_t imp_start(uint16_t e)
     char *path = pbuf;
     uint32_t off;
     imp_e = e;
+    BIT_CLR(imp_redo, e);
     ent_get(base_cur, e, &imp_ent);
     imp_nex = !imp_ent.stime && !imp_ent.sdate; /* no .bmp found by the scan: the game's own loading screen */
     if (imp_nex) {
@@ -1319,7 +1372,7 @@ static uint8_t imp_start(uint16_t e)
         return 0;
     }
     imp_ch = imp_w / 2 < imp_h ? imp_w / 2 : imp_h; /* the middle band, 2:1 like the thumbnail */
-    imp_y0 = (imp_h - imp_ch) / 2;
+    imp_y0 = imp_ent.spare >> 8 ? (imp_h - imp_ch) * ((imp_ent.spare >> 8) - 1) / 16 : (imp_h - imp_ch) / 2; /* the window: the middle, or as set in the edit screen */
     imp_r = imp_topdown ? imp_y0 : imp_h - imp_y0 - imp_ch; /* file rows to read: bottom-up files go backwards */
     imp_re = imp_r + imp_ch;
     memset(imp_cx, 0, ART_W);
@@ -1516,6 +1569,8 @@ static uint16_t imp_pick(uint16_t first_pos)
         if (pos >= n)
             pos -= n;
         e = view_at(pos);
+        if (BIT_GET(imp_redo, e))
+            return e;
         if (BIT_GET(imp_bad, e))
             continue;
         p = ent_ptr(base_cur, e);
@@ -1583,15 +1638,26 @@ static const uint8_t tints[8] = {0x90, 0x34, 0x2a, 0xb4, 0x6e, 0x92, 0x1b, 0x8d}
 /* A tile: panel, picture area, two lines of title. `fresh` paints the picture area (a tint; the real
  * picture follows from art_pump) - without it only what depends on the selection is repainted, so
  * moving the selection never touches, or re-reads, the pictures. */
+static const uint8_t panel_col[8][2] = {{C_PANEL, C_PANEL_SEL}, {0x84, 0xe0}, {0x14, 0x1c}, {0x02, 0x03}, {0x61, 0xa3}, {0x0d, 0x17}, {0x68, 0xa8}, {0x6d, 0xb6}};
+
+/* A game with its own name shows that instead of the file's. */
+static void show_name(struct entry *e)
+{
+    struct cus *c;
+    if ((e->spare & 0x10) && (c = cus_find(e->key)) != 0)
+        strcpy(e->title, c->name);
+}
+
 static void draw_tile(uint16_t i, uint8_t fresh)
 {
     uint16_t ei = view_at(i);
     uint16_t row = i / GRID_COLS;
-    uint8_t slot = row & 3, sel = i == selected, pc = sel ? C_PANEL_SEL : C_PANEL;
+    uint8_t slot = row & 3, sel = i == selected, pc;
     uint16_t x = (i % GRID_COLS) * CELL_W;
     uint8_t y = slot * CELL_H, h = 0, n, c, tcol, trow, brk;
     const char *p;
     ent_get(base_cur, ei, &te);
+    pc = panel_col[te.spare & 7][sel];
     if (fresh) {
         for (p = te.title; *p; p++)
             h += (uint8_t)*p;
@@ -1605,6 +1671,7 @@ static void draw_tile(uint16_t i, uint8_t fresh)
         l2_rect(x + 4 + ART_W, y + 4, 2, ART_H, pc);
         l2_rect(x + 2, y + 4 + ART_H, CELL_W - 4, CELL_H - 6 - ART_H, pc);
     }
+    show_name(&te);
     tcol = x / 4 + 1; /* text columns are 4 pixels wide; one column of padding inside the panel */
     trow = slot * 8 + 5;
     tm_clear_rect(tcol, trow, TILE_CHARS, 2);
@@ -1737,40 +1804,52 @@ static char *put_date(char *p, uint16_t d) /* "24 Nov 2026" */
     return put_num(p, 1980 + (d >> 9));
 }
 
+static uint8_t edit_on, edit_had, edit_made; /* the edit screen (below) */
+
 static void draw_bars(void)
 {
     char *dbuf = (char *)bounce, buf[40], *p;
     struct rec *r;
     tm_target(1);
     tm_clear_rect(0, 0, TM_COLS, 4);
-    tm_text(2, 0, "SHELF", T_HILITE, 5);
-    strcpy(buf, "sort: ");
-    strcat(buf, sort_names[sort_mode]);
-    if (sort_rev)
-        strcat(buf, " (reversed)");
-    tm_text(14, 0, buf, T_BAR, 36);
-    tm_text(52, 0, "TRUE/INV: sort  EXTEND: fav", T_DIM, 27);
-    /* second line: the filter being typed, and how many it leaves */
-    strcpy(buf, "find: ");
-    strcat(buf, filter);
-    strcat(buf, "_");
-    tm_text(2, 1, buf, T_WHITE, 34);
-    p = buf;
-    if (flen) {
-        p = put_num(p, view_count);
-        strcpy(p, " of ");
-        p += 4;
+    if (edit_on) {
+        tm_text(2, 0, "EDIT", T_HILITE, 4);
+        tm_text(8, 0, "colour: LEFT/RIGHT  picture: UP/DOWN  ENTER: keep  BREAK: undo", T_BAR, 71);
+        strcpy(buf, "name: ");
+        strcat(buf, ec.name);
+        strcat(buf, "_");
+        tm_text(2, 1, buf, T_WHITE, 40);
+    } else {
+        tm_text(2, 0, "SHELF", T_HILITE, 5);
+        strcpy(buf, "sort: ");
+        strcat(buf, sort_names[sort_mode]);
+        if (sort_rev)
+            strcat(buf, " (reversed)");
+        tm_text(14, 0, buf, T_BAR, 36);
+        tm_text(52, 0, "TRUE/INV: sort  EXTEND: fav", T_DIM, 27);
+        /* second line: the filter being typed, and how many it leaves */
+        strcpy(buf, "find: ");
+        strcat(buf, filter);
+        strcat(buf, "_");
+        tm_text(2, 1, buf, T_WHITE, 34);
+        p = buf;
+        if (flen) {
+            p = put_num(p, view_count);
+            strcpy(p, " of ");
+            p += 4;
+        }
+        p = put_num(p, cur_count);
+        strcpy(p, " items");
+        tm_text(44, 1, buf, T_BAR, 18);
+        if (scanning)
+            tm_text(64, 1, "scanning...", T_BAR, 11);
+        else if (imp_active)
+            tm_text(64, 1, "importing art...", T_BAR, 16);
     }
-    p = put_num(p, cur_count);
-    strcpy(p, " items");
-    tm_text(44, 1, buf, T_BAR, 18);
-    if (scanning)
-        tm_text(64, 1, "scanning...", T_BAR, 11);
-    else if (imp_active)
-        tm_text(64, 1, "importing art...", T_BAR, 16);
     if (view_count) {
         ent_get(base_cur, view_at(selected), &be);
         dir_long(dirs_cur, be.dir, dbuf);
+        show_name(&be);
         tm_text(2, 2, be.title, T_WHITE, 32);
         tm_text(2, 3, dbuf[0] ? dbuf : ".", T_BAR, 40);
         r = find_rec(be.key); /* the date of the last launch is in the history */
@@ -1837,14 +1916,14 @@ static uint8_t scan_key(void)
     static const uint8_t keys[8][5] = {
         {0, 'z', 'x', 'c', 'v'}, {'a', 's', 'd', 'f', 'g'}, {'q', 'w', 'e', 'r', 't'}, {'1', '2', '3', '4', '5'},
         {'0', '9', '8', '7', '6'}, {'p', 'o', 'i', 'u', 'y'}, {13, 'l', 'k', 'j', 'h'}, {' ', 0, 'm', 'n', 'b'}};
-    uint8_t row, bit, v;
+    uint8_t row, bit, v, c, up = !(z80_inp(0xfefe) & 1); /* CAPS SHIFT: capitals */
     if (!(z80_inp(0x7ffe) & 2))
         return 0;
     for (row = 0; row < 8; row++) {
         v = ~z80_inp(((uint16_t)(uint8_t)~(1 << row) << 8) | 0xfe);
         for (bit = 0; bit < 5; bit++)
-            if ((v & (1 << bit)) && keys[row][bit])
-                return keys[row][bit];
+            if ((v & (1 << bit)) && (c = keys[row][bit]) != 0)
+                return up && c >= 'a' && c <= 'z' ? c - 32 : c;
     }
     return 0;
 }
@@ -2002,6 +2081,7 @@ static uint8_t scan_same(void)
         memset((uint8_t *)&te + DYN_OFF, 0, DYN_LEN);
         memset((uint8_t *)&be + DYN_OFF, 0, DYN_LEN);
         te.rank = be.rank = 0; /* only the cache has one */
+        te.spare = be.spare = 0;
         if (memcmp(&te, &be, sizeof te))
             return 0;
     }
@@ -2090,6 +2170,115 @@ static void launch_selected(void)
     }
 }
 
+/* ---- the edit screen ----
+ * EDIT on a game: LEFT/RIGHT change its panel colour, UP/DOWN move the window the picture is cut from (it is
+ * imported again), typing changes its name (letters, digits, space; CAPS SHIFT for capitals; DELETE). Changes
+ * show at once. ENTER, EDIT or fire keep them (saved to shelf.cus); BREAK puts everything back. */
+
+/* Make the working copy `ec` the game's customisation, and show it. */
+static void edit_sync(void)
+{
+    uint16_t e = view_at(selected); /* (before cus_find: this moves the window) */
+    struct cus *c = cus_find(ec.key);
+    if (!c) {
+        if (cus_n >= MAX_CUS)
+            return;
+        c = cus_at(cus_n++);
+        edit_made = 1;
+    }
+    *c = ec;
+    ent_ptr(base_cur, e)->spare = ec.colour | (strcmp(ec.name, etitle) ? 0x10 : 0) | ((uint16_t)ec.crop << 8);
+    redraw_tile(selected);
+    draw_bars();
+}
+
+static void edit_begin(void)
+{
+    struct cus *c;
+    struct entry *e;
+    if (!view_count)
+        return;
+    e = ent_ptr(base_cur, view_at(selected));
+    strcpy(etitle, e->title);
+    memset(&ec, 0, sizeof ec);
+    ec.key = e->key;
+    strcpy(ec.name, etitle);
+    c = cus_find(ec.key);
+    if ((edit_had = c != 0) != 0)
+        ec = *c;
+    if (!ec.name[0])
+        strcpy(ec.name, etitle);
+    edit_old = ec;
+    edit_made = 0;
+    edit_on = 1;
+    draw_bars();
+}
+
+static void edit_end(uint8_t keep)
+{
+    uint8_t crop = ec.crop;
+    if (!keep) {
+        ec = edit_old;
+        edit_sync();
+        if (edit_made && cus_n) /* it was new: drop it again */
+            cus_n--;
+        if (crop != ec.crop) {
+            BIT_SET(imp_redo, view_at(selected));
+            imp_idle = 0;
+        }
+    } else
+        cus_save();
+    edit_on = 0;
+    draw_bars();
+}
+
+static void edit_keys(uint16_t k)
+{
+    uint8_t cr = ec.crop;
+    if (k & (K_EDIT | K_FIRE)) {
+        edit_end(1);
+        return;
+    }
+    if (k & K_BREAK) {
+        edit_end(0);
+        return;
+    }
+    if (k & K_RIGHT)
+        ec.colour = (ec.colour + 1) & 7;
+    if (k & K_LEFT)
+        ec.colour = (ec.colour - 1) & 7;
+    if (k & K_DELETE && ec.name[0])
+        ec.name[strlen(ec.name) - 1] = 0;
+    if (k & (K_UP | K_DOWN)) {
+        cr = cr ? cr : 9;
+        if ((k & K_UP) && cr > 1)
+            cr--;
+        if ((k & K_DOWN) && cr < 17)
+            cr++;
+        ec.crop = cr;
+        BIT_SET(imp_redo, view_at(selected));
+        imp_idle = 0;
+        if (imp_active && imp_e == view_at(selected))
+            imp_abort(); /* start again with the new window */
+    }
+    if (k & (K_RIGHT | K_LEFT | K_DELETE | K_UP | K_DOWN))
+        edit_sync();
+}
+
+static void edit_char(uint8_t c)
+{
+    uint8_t n = strlen(ec.name);
+    if (c == 13) {
+        edit_end(1);
+        return;
+    }
+    if (n < LFN_SHOW && (c == ' ' || isalnum(c))) {
+        ec.name[n] = c;
+        ec.name[n + 1] = 0;
+        edit_sync();
+    }
+}
+
 /* EXTEND: toggle the selected game as a favourite. It moves to (or from) the pinned block at the top;
  * the selection goes with it. Saved at once, since a favourite should not depend on launching. */
 static void toggle_favourite(void)
@@ -2153,6 +2342,7 @@ void main(void)
     rt_start();  /* from here the keys, the scroll and the selection frame run from the interrupt */
     idx_load();   /* ...then the last known list, drawn at once... */
     state_load();
+    cus_load();
     art_open();
     attach_all();
     rebuild_view(NONE16, 1);
@@ -2166,6 +2356,11 @@ void main(void)
             }
         }
         pressed = take_keys(); /* keys that went down since last time */
+        if (edit_on) { /* the edit screen has the keys */
+            edit_keys(pressed);
+            pressed = 0;
+        } else if ((pressed & K_EDIT) && view_count)
+            edit_begin();
         if ((pressed & K_UP) && selected >= GRID_COLS)
             move_sel(selected - GRID_COLS);
         if (pressed & K_DOWN) {
@@ -2208,7 +2403,9 @@ void main(void)
         art_pump();
         imp_work();
         while ((c = take_char()) != 0) { /* typing: letters and digits build the filter, ENTER launches */
-            if (c == 13 && view_count)
+            if (edit_on)
+                edit_char(c);
+            else if (c == 13 && view_count)
                 launch_selected();
             else if (c > ' ' && c < 127 && flen < FILTER_MAX) {
                 filter[flen++] = c;

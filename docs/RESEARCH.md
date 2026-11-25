@@ -522,3 +522,25 @@ The footer's second line shows, for the selected game: `played 12x, last 24 Nov 
 - Rescan moved to CAPS LOCK. BREAK clears a filter first, so a second BREAK leaves.
 - Stack check in JNext (a write watch below $DF3F while importing, scanning and scrolling a 150-folder library): the stack never
   got more than 177 bytes deep; BSS ends at $DE86, so about 360 bytes are free.
+
+## 22. The edit screen (round 16)
+
+- **Per-game customisation** (`shelf.cus`, page 57, 128 records of 37 bytes, keyed like the history): panel colour
+  (8 pairs of normal/selected), crop (where the 2:1 window sits in the picture: 0 = middle, 1-17 from the top
+  to the bottom, `imp_y0 = (h - ch) * (crop - 1) / 16`) and a display name. `attach_all` copies colour, "has a name"
+  and crop into the entry's `spare` field, so drawing needs no lookup except for the name (`show_name`).
+- **Edit mode** keeps a working copy (`ec`) and writes it into the store on every change (`edit_sync`), so
+  the tile and the footer show it at once; BREAK restores the snapshot, ENTER/EDIT/fire writes `shelf.cus`. A crop
+  change sets a bit in `imp_redo`; `imp_pick` returns those entries first and the importer cuts the picture
+  again from the same source (`.bmp`, art folder or NEX). Names use the keyboard-matrix characters only (letters, digits, space).
+- **A bug worth remembering:** `view_at()` moves the window (it reads the view page), so a pointer into the window
+  from `cus_find()` was written through after it: it wrote into the view page and shuffled the grid. Compute the
+  index first, then look up and use the pointer at once.
+- **Memory.** The edit screen cost about 1.7 KB, so: the tile patterns are generated at build time into bank 40
+  (`tools/mktiles.py` -> `src/tiles.asm`; the NEX loader fills the bank and `video_init` copies 3 KB to bank 5), no
+  font and no tile builder in the program; video setup is table-driven (`regs()`); old history formats are
+  no longer read; and **the stack moved to bank 5 below $6000** (480 bytes, $5E20-$5FFF), so the program owns all of
+  $8000-$DFFF. BSS ends at $DE82. A JNext write watch on $5E21-$5F3F (stack deeper than 192 bytes) did not fire
+  while scanning, importing and editing; the stack must not grow into the scan buffer at $5D00-$5E1F.
+- Not done: renaming does not change the sort or the filter (they use the file's title); no way to pick a custom
+  picture file; no per-game reset key other than BREAK while editing.

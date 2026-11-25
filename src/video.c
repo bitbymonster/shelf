@@ -38,6 +38,7 @@
 #define NR_TM_DEFS 0x6f
 #define NR_L2_CTRL 0x70
 #define NR_L2_XSCROLL_MSB 0x71
+#define ZXN_READ_REG_VAR(r) (z80_outp(0x243b, (r)), z80_inp(0x253b))
 
 /* Layer 2 starts at 16K bank 9 = 8K pages 18.. . In 320x256 mode it is stored by column:
  * pixel (x,y) is at byte x*256+y, so a column is a contiguous 256-byte run and 32 columns fill an
@@ -52,7 +53,6 @@
 #define TM_HDR_ADDR 0x5800 /* a second, 4-row map for the header and footer, in the ULA attribute area */
 
 static uint8_t saved[16];
-enum { S_SPEED, S_L2BANK, S_LAYERS, S_ULA, S_DISPLAY1, S_TMCTRL, S_L2CTRL, S_TMMAP, S_TMDEFS, S_TMATTR, S_LINEOFF };
 
 static void pal_set(uint8_t first, const uint8_t *rgb, uint8_t n)
 {
@@ -270,24 +270,49 @@ uint8_t video_tick(void)
     return new_frame;
 }
 
+/* Register writes from a table of (register, value) pairs: much smaller than a call for each. */
+static void regs(const uint8_t *t, uint8_t n)
+{
+    while (n--) {
+        z80_outp(0x243b, t[0]);
+        z80_outp(0x253b, t[1]);
+        t += 2;
+    }
+}
+
+/* What video_init puts back in video_done, with a mask for what is kept of it: Layer 2, the tilemap and the sprites
+ * are left off. Read in this order; `saved` has the values. */
+static const uint8_t restore[][2] = {
+    {NR_LINE_OFFSET, 0xff}, {NR_DISPLAY1, 0x7f}, {NR_TM_CTRL, 0x7f}, {NR_TM_MAP, 0xff}, {NR_TM_DEFS, 0xff},
+    {NR_L2_CTRL, 0xff}, {NR_L2_BANK, 0xff}, {NR_LAYERS, 0xfc}, {NR_ULA_CTRL, 0xff}, {NR_CPU_SPEED, 0x03}};
+
+static const uint8_t init_regs[] = {
+    NR_CPU_SPEED, 3, /* 28 MHz */
+    /* tilemap: 80x32, attributes in the map, 4bpp tiles, transparent pixel value 0 */
+    NR_TM_MAP, TM_MAP_ADDR >> 8, NR_TM_DEFS, TM_DEFS_ADDR >> 8, NR_TM_TRANSP, 0, NR_TM_YSCROLL, 0, NR_TM_CTRL, 0xc0,
+    /* Layer 2: 320x256x8, no scroll, the whole screen; the tilemap is clipped to the interface (X is doubled for the clip) */
+    NR_L2_BANK, L2_BANK16, NR_L2_CTRL, 0x10, NR_L2_XSCROLL, 0, NR_L2_XSCROLL_MSB, 0, NR_L2_YSCROLL, 0,
+    NR_CLIP_CTRL, 0x09, /* reset the Layer 2 and tilemap clip indices */
+    NR_CLIP_L2, 0, NR_CLIP_L2, 159, NR_CLIP_L2, 0, NR_CLIP_L2, 255,
+    NR_CLIP_TM, 0, NR_CLIP_TM, 159, NR_CLIP_TM, SCR_TOP, NR_CLIP_TM, SCR_TOP + SCR_H - 1,
+    /* tilemap over sprites over Layer 2 (USL), sprites enabled and allowed over the border area */
+    NR_LAYERS, 0x13, NR_LINE_OFFSET, 32};
+
+static const uint8_t done_regs[] = {
+    NR_COPPER_CTRL, 0, /* stop the Copper before anything else */
+    NR_L2_YSCROLL, 0, NR_TM_YSCROLL, 0,
+    NR_CLIP_CTRL, 0x0b, /* all the clip indices back to the start... */
+    NR_CLIP_L2, 0, NR_CLIP_L2, 255, NR_CLIP_L2, 0, NR_CLIP_L2, 191,
+    NR_CLIP_TM, 0, NR_CLIP_TM, 159, NR_CLIP_TM, 0, NR_CLIP_TM, 255};
+
 void video_init(void)
 {
     static const uint8_t tm_ink[4] = {0xff, 0x92, 0xfc, 0x6e}; /* T_WHITE, T_DIM, T_HILITE, T_BAR */
     uint8_t i, pal[64];
 
-    saved[S_SPEED] = ZXN_READ_REG(NR_CPU_SPEED);
-    saved[S_L2BANK] = ZXN_READ_REG(NR_L2_BANK);
-    saved[S_LAYERS] = ZXN_READ_REG(NR_LAYERS);
-    saved[S_ULA] = ZXN_READ_REG(NR_ULA_CTRL);
-    saved[S_DISPLAY1] = ZXN_READ_REG(NR_DISPLAY1);
-    saved[S_TMCTRL] = ZXN_READ_REG(NR_TM_CTRL);
-    saved[S_L2CTRL] = ZXN_READ_REG(NR_L2_CTRL);
-    saved[S_TMMAP] = ZXN_READ_REG(NR_TM_MAP);
-    saved[S_TMDEFS] = ZXN_READ_REG(NR_TM_DEFS);
-    saved[S_TMATTR] = ZXN_READ_REG(NR_TM_ATTR);
-    saved[S_LINEOFF] = ZXN_READ_REG(NR_LINE_OFFSET);
-
-    ZXN_WRITE_REG(NR_CPU_SPEED, 3); /* 28 MHz */
+    for (i = 0; i < sizeof restore / 2; i++)
+        saved[i] = ZXN_READ_REG_VAR(restore[i][0]);
+    regs(init_regs, 1); /* the CPU speed first: loading and sorting a big library is work */
 
     /* palettes */
     ZXN_WRITE_REG(NR_PAL_CTRL, 0x10); /* Layer 2, first palette */
@@ -302,36 +327,11 @@ void video_init(void)
         pal[i * 16 + 1] = tm_ink[i]; /* pixel value 1 of palette group i; 0 is transparent */
     pal_set(0, pal, 64);
 
-    /* tilemap: 80x32, attributes in the map, 4bpp tiles, transparent pixel value 0 */
     build_tiles();
-    ZXN_WRITE_REG(NR_TM_MAP, TM_MAP_ADDR >> 8);
-    ZXN_WRITE_REG(NR_TM_DEFS, TM_DEFS_ADDR >> 8);
-    ZXN_WRITE_REG(NR_TM_TRANSP, 0);
-    ZXN_WRITE_REG(NR_TM_YSCROLL, 0);
-    ZXN_WRITE_REG(NR_TM_CTRL, 0xc0);
+    regs(init_regs + 2, sizeof init_regs / 2 - 1);
     tm_clear();
-
-    /* Layer 2: 320x256x8, no scroll, the whole screen; the tilemap is clipped to the interface (X is doubled for the clip) */
-    ZXN_WRITE_REG(NR_L2_BANK, L2_BANK16);
-    ZXN_WRITE_REG(NR_L2_CTRL, 0x10);
-    ZXN_WRITE_REG(NR_L2_XSCROLL, 0);
-    ZXN_WRITE_REG(NR_L2_XSCROLL_MSB, 0);
-    ZXN_WRITE_REG(NR_L2_YSCROLL, 0);
-    ZXN_WRITE_REG(NR_CLIP_CTRL, 0x09); /* reset the Layer 2 and tilemap clip indices */
-    ZXN_WRITE_REG(NR_CLIP_L2, 0);
-    ZXN_WRITE_REG(NR_CLIP_L2, 159);
-    ZXN_WRITE_REG(NR_CLIP_L2, 0);
-    ZXN_WRITE_REG(NR_CLIP_L2, 255);
-    ZXN_WRITE_REG(NR_CLIP_TM, 0);
-    ZXN_WRITE_REG(NR_CLIP_TM, 159);
-    ZXN_WRITE_REG(NR_CLIP_TM, SCR_TOP);
-    ZXN_WRITE_REG(NR_CLIP_TM, SCR_TOP + SCR_H - 1);
-
-    /* tilemap over sprites over Layer 2 (USL), sprites enabled and allowed over the border area, ULA off */
-    ZXN_WRITE_REG(NR_LAYERS, 0x10 | 0x02 | 0x01);
-    ZXN_WRITE_REG(NR_LINE_OFFSET, 32);
     sprites_init();
-    ZXN_WRITE_REG(NR_ULA_CTRL, saved[S_ULA] | 0x80);
+    ZXN_WRITE_REG(NR_ULA_CTRL, saved[8] | 0x80); /* ULA off */
     ZXN_WRITE_REG(NR_DISPLAY1, 0x80); /* Layer 2 on */
 
     l2_rect(0, 0, SCR_W, 255, C_BG);
@@ -340,30 +340,15 @@ void video_init(void)
 
 void video_done(void)
 {
-    ZXN_WRITE_REG(NR_COPPER_CTRL, 0); /* stop the Copper before anything else */
+    uint8_t i;
+    regs(done_regs, 1);
     ZXN_WRITE_MMU0(0xff);
     sprites_off(); /* nothing of Shelf stays on screen: no sprites, no Layer 2, no tilemap */
-    ZXN_WRITE_REG(NR_L2_YSCROLL, 0);
-    ZXN_WRITE_REG(NR_TM_YSCROLL, 0);
-    ZXN_WRITE_REG(NR_LINE_OFFSET, saved[S_LINEOFF]);
-    ZXN_WRITE_REG(NR_CLIP_CTRL, 0x0b); /* all the clip indices back to the start... */
-    ZXN_WRITE_REG(NR_CLIP_L2, 0);
-    ZXN_WRITE_REG(NR_CLIP_L2, 255);
-    ZXN_WRITE_REG(NR_CLIP_L2, 0);
-    ZXN_WRITE_REG(NR_CLIP_L2, 191);
-    ZXN_WRITE_REG(NR_CLIP_TM, 0);
-    ZXN_WRITE_REG(NR_CLIP_TM, 159);
-    ZXN_WRITE_REG(NR_CLIP_TM, 0);
-    ZXN_WRITE_REG(NR_CLIP_TM, 255);
-    ZXN_WRITE_REG(NR_DISPLAY1, saved[S_DISPLAY1] & 0x7f);
-    ZXN_WRITE_REG(NR_TM_CTRL, saved[S_TMCTRL] & 0x7f);
-    ZXN_WRITE_REG(NR_TM_MAP, saved[S_TMMAP]);
-    ZXN_WRITE_REG(NR_TM_DEFS, saved[S_TMDEFS]);
-    ZXN_WRITE_REG(NR_L2_CTRL, saved[S_L2CTRL]);
-    ZXN_WRITE_REG(NR_L2_BANK, saved[S_L2BANK]);
-    ZXN_WRITE_REG(NR_LAYERS, saved[S_LAYERS] & 0xfc); /* sprites off, and not over the border */
-    ZXN_WRITE_REG(NR_ULA_CTRL, saved[S_ULA]);
-    ZXN_WRITE_REG(NR_CPU_SPEED, saved[S_SPEED] & 3);
+    regs(done_regs + 2, sizeof done_regs / 2 - 1);
+    for (i = 0; i < sizeof restore / 2; i++) {
+        z80_outp(0x243b, restore[i][0]);
+        z80_outp(0x253b, saved[i] & restore[i][1]);
+    }
 }
 
 void l2_rect(uint16_t x, uint8_t y, uint16_t w, uint8_t h, uint8_t colour)

@@ -6,6 +6,7 @@
  *                ($5800), the frame interrupt's vector table ($5B00-$5C00, jump at $5C5C), the grid's tilemap ($6000), the tile patterns ($7400)
  *   $8000-$dfff  the program: code, data, the stack down from $dff0
  *   $e000-$ffff  the window: one of the pages below (far_map)
+ *   the stack is in bank 5, below $6000 (Makefile: REGISTER_SP), above the scan buffer
  *
  * The window is a single 8K page, so a pointer into it is only good until the next far_map(): code
  * copies what it needs into main memory first (ent_get, dir_path...). esxDOS calls may read or write
@@ -22,6 +23,8 @@
  *   51      atlas stamps and title hashes
  *   52      atlas hash table
  *   53      sort keys (4K), order and merge scratch (2K each)
+ *   57      customisations (shelf.cus): 128 records of 37 bytes
+ *   80, 81  (bank 40) tile patterns, loaded from the NEX file, copied to bank 5 at start-up
  */
 #ifndef FAR_H
 #define FAR_H
@@ -43,6 +46,7 @@
 #define PG_ART_S 51
 #define PG_ART_H 52
 #define PG_KEY 53
+#define PG_CUS 57
 
 /* Always writes the register: an esxDOS call is not trusted to leave MMU7 alone, and an OUT is cheap. */
 #define far_map(p) ZXN_WRITE_REG(NR_MMU7, (p))
