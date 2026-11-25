@@ -1646,8 +1646,12 @@ static void art_pump(void)
             a = ent_ptr(base_cur, e)->art;
             if (a != NONE16 && !BIT_GET(art_done, e)) {
                 esx_f_seek(art_fh, ART_DATA_OFF + (uint32_t)a * ART_BYTES, ESX_SEEK_SET);
-                esx_f_read(art_fh, ART_THUMB, ART_BYTES);
-                l2_blit_rows((i % GRID_COLS) * CELL_W + 4, (r & 3) * CELL_H + 4, ART_W, ART_H, ART_THUMB);
+                if (esx_f_read(art_fh, ART_THUMB, ART_BYTES) == ART_BYTES)
+                    l2_blit_rows((i % GRID_COLS) * CELL_W + 4, (r & 3) * CELL_H + 4, ART_W, ART_H, ART_THUMB);
+                else if (!BIT_GET(imp_bad, e)) { /* the picture is not all there: never show what the buffer held last */
+                    BIT_SET(imp_redo, e);
+                    imp_idle = 0;
+                }
                 BIT_SET(art_done, e);
                 return;
             }
@@ -1784,19 +1788,20 @@ static uint16_t keys_last;
 static uint8_t chr_last;
 
 /* The first typed character held down, from the keyboard matrix (the library's in_inkey crashes in an
- * interrupt). Letters, digits, space and ENTER; nothing while SYMBOL SHIFT is down. */
+ * interrupt). Letters, digits, space and ENTER, and with SYMBOL SHIFT the punctuation. */
 static uint8_t scan_key(void)
 {
-    static const uint8_t keys[8][5] = {
-        {0, 'z', 'x', 'c', 'v'}, {'a', 's', 'd', 'f', 'g'}, {'q', 'w', 'e', 'r', 't'}, {'1', '2', '3', '4', '5'},
-        {'0', '9', '8', '7', '6'}, {'p', 'o', 'i', 'u', 'y'}, {13, 'l', 'k', 'j', 'h'}, {' ', 0, 'm', 'n', 'b'}};
-    uint8_t row, bit, v, c, up = !(z80_inp(0xfefe) & 1); /* CAPS SHIFT: capitals */
-    if (!(z80_inp(0x7ffe) & 2))
-        return 0;
+    static const uint8_t keys[2][8][5] = {
+        {{0, 'z', 'x', 'c', 'v'}, {'a', 's', 'd', 'f', 'g'}, {'q', 'w', 'e', 'r', 't'}, {'1', '2', '3', '4', '5'},
+         {'0', '9', '8', '7', '6'}, {'p', 'o', 'i', 'u', 'y'}, {13, 'l', 'k', 'j', 'h'}, {' ', 0, 'm', 'n', 'b'}},
+        /* with SYMBOL SHIFT: the punctuation printed on the keys (and [ ] for Y U, as on the +) */
+        {{0, ':', 0, '?', '/'}, {'~', '|', '\\', '{', '}'}, {0, 0, 0, '<', '>'}, {'!', '@', '#', '$', '%'},
+         {'_', ')', '(', '\'', '&'}, {'"', ';', 0, ']', '['}, {13, '=', '+', '-', '^'}, {0, 0, '.', ',', '*'}}};
+    uint8_t row, bit, v, c, up = !(z80_inp(0xfefe) & 1), sym = !(z80_inp(0x7ffe) & 2); /* CAPS SHIFT: capitals */
     for (row = 0; row < 8; row++) {
         v = ~z80_inp(((uint16_t)(uint8_t)~(1 << row) << 8) | 0xfe);
         for (bit = 0; bit < 5; bit++)
-            if ((v & (1 << bit)) && (c = keys[row][bit]) != 0)
+            if ((v & (1 << bit)) && (c = keys[sym][row][bit]) != 0)
                 return up && c >= 'a' && c <= 'z' ? c - 32 : c;
     }
     return 0;
@@ -2216,7 +2221,8 @@ static uint8_t edit_load(void)
     edit_art = a != NONE16;
     if (edit_art && art_fh != 0xff && !BIT_GET(art_done, edit_e)) {
         esx_f_seek(art_fh, ART_DATA_OFF + (uint32_t)a * ART_BYTES, ESX_SEEK_SET);
-        esx_f_read(art_fh, ART_THUMB, ART_BYTES);
+        if (esx_f_read(art_fh, ART_THUMB, ART_BYTES) != ART_BYTES)
+            edit_art = 0;
         BIT_SET(art_done, edit_e);
         return 1;
     }

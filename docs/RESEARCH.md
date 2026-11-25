@@ -642,3 +642,12 @@ so they never showed as games. (The picture pairing pass did not skip them, but 
   launch (which waits for it to end) each have a short quiet effect. Silenced and the mixer restored in `rt_stop`.
   Not checked by ear: JNext's sound was not listened to.
 - The program ends at about $DFA5: under 100 bytes left below the window.
+
+### 28. Punctuation, heart, stale pictures
+- Typing: SYMBOL SHIFT plus a key gives the punctuation printed on the Spectrum keys (`keys[1]` in `scan_key`; Y and U give [ ], as on
+  the +); a PS/2 keyboard's shifted keys arrive that way. CAPS SHIFT plus a digit is the editing keys, so it cannot. The name
+  accepts any printable character.
+- The heart is two pixels higher (y + 53), clear of the bottom bevel.
+- A short read of a picture (the atlas file does not hold all of it) no longer shows what the picture buffer held last (which was
+  the picture the dialog had read): the tile is left as it was and the picture is imported again. Same in the dialog.
+- The program ends at $DFE1: 31 bytes left. The next feature has to move code into the overlay or save space first.

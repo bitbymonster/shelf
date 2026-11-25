@@ -185,7 +185,7 @@ uint8_t dlg_char(uint8_t c)
     uint8_t n = strlen(ec.name);
     if (c == 13)
         return 2;
-    if (n >= LFN_SHOW || (c != ' ' && !isalnum(c)))
+    if (n >= LFN_SHOW || c < ' ' || c > 126)
         return 0;
     if (edit_field)
         dlg_dirty |= 1 | (1 << edit_field);
@@ -208,7 +208,7 @@ static uint8_t shade(uint8_t c, int8_t d) /* RRRGGGBB lighter (d > 0) or darker 
     return (r << 5) | (g << 2) | b;
 }
 
-static const char heart_art[7][9] = {".##..##.", "#@######", "########", "########", ".######.", "..####..", "...##..."};
+static const uint8_t heart_art[7] = {0x66, 0xff, 0xff, 0xff, 0x7e, 0x3c, 0x18}; /* a row a byte; the highlight is at column 1, row 1 */
 
 void tile_deco(uint16_t x, uint8_t y, uint8_t pc, uint8_t fav)
 {
@@ -229,8 +229,8 @@ void tile_deco(uint16_t x, uint8_t y, uint8_t pc, uint8_t fav)
         return;
     for (i = 0; i < 8; i++)
         for (j = 0; j < 7; j++)
-            h[i * 7 + j] = heart_art[j][i] == '#' ? 0xe0 : heart_art[j][i] == '@' ? 0xf6 : pc;
-    l2_blit_cols(x + 68, y + 55, 8, 7, h);
+            h[i * 7 + j] = heart_art[j] & (0x80 >> i) ? (i == 1 && j == 1 ? 0xf6 : 0xe0) : pc;
+    l2_blit_cols(x + 68, y + 53, 8, 7, h);
 }
 
 /* ---- the importer's parts that read and scale a picture (main.c has the rest) ---- */
