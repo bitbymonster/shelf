@@ -601,4 +601,13 @@ To make room the parts of the importer that only read and scale (`imp_open_nex`,
 `imp_step`) moved to ovl.c; `imp_step` returns 1 when the picture is complete and `imp_work` calls `imp_finish` (it uses the
 window). Bank 41 has 3K left, the program 2.8K.
 
-Not done yet: choosing a picture file by hand.
+**Choosing a picture file.** A fourth field, "File". `struct cus` gained `pic` (the path, 8.3 names, 46 bytes) and `label`
+(the long name shown, 28): 111 bytes a record, so `shelf.cus` is `SHC2` and holds 64 games (the saved system variables moved to
+offset 7680 of the page). The entry's `spare` has bit 0x20 when there is a chosen file (`cus_flags` builds it for attach_all and the
+dialog), and `imp_start` uses that path instead of `find_pic`/the NEX (the preview too). The list is made when the field is first
+used (`pic_gather`: four folders at most, records of 80 bytes in page 58, which the overlay cannot read: the window is its
+own, so LEFT/RIGHT make `dlg_key` return 4 and `pic_pick` copies the record into `ec`). A change marks the picture for import
+again and restarts the preview. The box is 144 high now; its top is `scroll_px + 24`.
+
+macOS leaves `._name` files on a card; the scan already skipped names that start with a dot (both for games and as game folders),
+so they never showed as games. (The picture pairing pass did not skip them, but a `._` name cannot equal a title.)

@@ -25,10 +25,12 @@ struct cus {
     uint8_t colour; /* 0-7, an index into panel_col */
     uint8_t crop;   /* 0 = the middle; 1-17 = the window's place, from the top of the picture to the bottom */
     char name[LFN_SHOW + 1];
+    char pic[46];   /* a picture chosen by hand: its path (8.3 names), "" = find one */
+    char label[28]; /* ...and its name as shown */
 };
 
-#define ec (*(struct cus *)0x5120)  /* 37: the edit dialog's working copy of a customisation */
-#define etitle ((char *)0x5180)     /* 32: the game's own title */
+#define ec (*(struct cus *)0x5120)  /* 111: the edit dialog's working copy of a customisation */
+#define etitle ((char *)0x5200)     /* 32: the game's own title */
 #define ART_W 72
 #define ART_H 36
 #define ART_THUMB ((uint8_t *)0x4000) /* 2592 bytes: the picture being shown */
@@ -57,6 +59,7 @@ struct cus {
 extern const uint8_t panel_col[8][2]; /* a panel's colour, and when selected */
 extern uint8_t edit_field, edit_pos, edit_art, edit_cropped, dlg_y; /* the dialog's state (main.c) */
 
+extern uint8_t pic_dir, pic_none; /* the file field: which way it was moved; no pictures found */
 extern uint8_t imp_fh, imp_bpp, imp_topdown, imp_band, imp_ula, imp_pv, imp_ow, imp_oh, art_fh;
 extern uint8_t pv_state, pv_rect, rect_cr, pv_rh; /* the importer's state, and the preview's */
 extern uint32_t imp_off, imp_stride;

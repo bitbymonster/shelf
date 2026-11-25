@@ -122,8 +122,8 @@ typedef char assert_skey_size[sizeof(struct skey) == 41 ? 1 : -1];
 #define cmdbuf ((char *)0x5010)            /* 18: launch's command */
 #define home ((char *)0x5030)              /* 48: the folder Shelf started in; a failed launch may leave us elsewhere */
 #define scan_path ((char *)0x5060)         /* 32: the folder being scanned */
-#define edit_old (*(struct cus *)0x5150)   /* 37: ...and the one it started from */
-#define imp_redo ((uint8_t *)0x51b0)       /* 128: bit set: import this picture again (its crop changed) */
+#define edit_old (*(struct cus *)0x5190)   /* 111: ...and the one it started from */
+#define imp_redo ((uint8_t *)0x5220)       /* 128: bit set: import this picture again (its crop or file changed) */
 #define imp_bad ((uint8_t *)0x4e70)        /* 128: bit set: a picture that could not be imported; not tried again this run */
 
 /* The folders found, in two pages per set (cur and nxt, as with the entries): the 8.3 path of each, 32
@@ -699,8 +699,15 @@ static void note_launch(uint32_t key)
  * shelf.cus: what the edit screen sets per game, kept under the game's key (as the history is): a panel
  * colour, which window of the picture to take (crop) and a display name. Up to MAX_CUS games, in their own
  * page. attach_all copies colour, crop and "has a name" into each entry's `spare`. */
-#define MAX_CUS 128
+#define MAX_CUS 64
+#define SAVE_SYS 7680 /* in the same page: the system variables the interrupt table overwrites (rt_start) */
 static uint8_t cus_n;
+
+/* what attach_all and the dialog put in an entry's `spare` */
+static uint16_t cus_flags(const struct cus *c)
+{
+    return c->colour | (c->name[0] ? 0x10 : 0) | (c->pic[0] ? 0x20 : 0) | ((uint16_t)c->crop << 8);
+}
 
 static struct cus *cus_at(uint8_t i)
 {
@@ -724,7 +731,7 @@ static void cus_load(void)
     cus_n = 0;
     if (h == 0xff)
         return;
-    if (esx_f_read(h, hd, 5) == 5 && !memcmp(hd, "SHC1", 4) && hd[4] <= MAX_CUS &&
+    if (esx_f_read(h, hd, 5) == 5 && !memcmp(hd, "SHC2", 4) && hd[4] <= MAX_CUS &&
         far_io(h, PG_CUS, 0, hd[4] * sizeof(struct cus), 0))
         cus_n = hd[4];
     esx_f_close(h);
@@ -737,7 +744,7 @@ static void cus_save(void)
     h = esx_f_open("shelf.cus", ESX_MODE_W | ESX_MODE_OPEN_CREAT_TRUNC);
     if (h == 0xff)
         return;
-    esx_f_write(h, "SHC1", 4);
+    esx_f_write(h, "SHC2", 4);
     esx_f_write(h, &cus_n, 1);
     far_io(h, PG_CUS, 0, cus_n * sizeof(struct cus), 1);
     esx_f_close(h);
@@ -1066,7 +1073,7 @@ static void attach_all(void)
         a = art_find(title, h16);
         sp = 0;
         if (cus_n && (cu = cus_find(key)) != 0)
-            sp = cu->colour | (cu->name[0] ? 0x10 : 0) | ((uint16_t)cu->crop << 8);
+            sp = cus_flags(cu);
         e = ent_ptr(base_cur, i);
         e->spare = sp;
         e->last = last;
@@ -1204,6 +1211,7 @@ static uint8_t find_pic(char *out)
 static uint8_t imp_start(uint16_t e, uint8_t pv)
 {
     char *path = pbuf;
+    struct cus *cp;
     uint32_t off;
     imp_e = e;
     imp_pv = pv;
@@ -1211,7 +1219,11 @@ static uint8_t imp_start(uint16_t e, uint8_t pv)
         BIT_CLR(imp_redo, e);
     ent_get(base_cur, e, &imp_ent);
     imp_nex = !imp_ent.stime && !imp_ent.sdate; /* no .bmp found by the scan: the game's own loading screen */
-    if (imp_nex) {
+    cp = imp_ent.spare & 0x20 ? cus_find(imp_ent.key) : 0; /* a picture chosen in the dialog */
+    if (cp) {
+        imp_nex = 0;
+        strcpy(path, cp->pic);
+    } else if (imp_nex) {
         path[0] = 0;
         if (imp_ent.dir) {
             dir_path(dirs_cur, imp_ent.dir, path);
@@ -1779,7 +1791,7 @@ static void rt_start(void)
     keys_new = 0;
     rt_on = 1;
     far_map(PG_CUS); /* the interrupt's vector table overwrites system variables ($5b00-$5c5f): keep them, and put them back */
-    memcpy(FAR_WIN + 6144, (void *)0x5b00, 0x160);
+    memcpy(FAR_WIN + SAVE_SYS, (void *)0x5b00, 0x160);
     isr_start();
 }
 
@@ -1788,7 +1800,7 @@ static void rt_stop(void)
     isr_stop();
     rt_on = 0;
     far_map(PG_CUS);
-    memcpy((void *)0x5b00, FAR_WIN + 6144, 0x160);
+    memcpy((void *)0x5b00, FAR_WIN + SAVE_SYS, 0x160);
 }
 
 static void draw_all(void)
@@ -1938,7 +1950,8 @@ static void launch_selected(void)
  * diagram shows where the window is). Colour: LEFT/RIGHT choose the tile's panel. ENTER, EDIT or fire keep the
  * changes (saved to shelf.cus), BREAK puts everything back. The box is drawn over the grid's rows, which
  * come back from draw_all when it closes. */
-static uint8_t edit_on, edit_made;
+static uint8_t edit_on, edit_made, edit_full, edit_dir, pic_ready, pic_n, pic_sel;
+uint8_t pic_dir, pic_none;
 uint8_t edit_field, edit_pos, edit_art, edit_cropped, dlg_y;
 static uint16_t edit_e; /* the entry being edited */
 
@@ -1956,6 +1969,83 @@ static void ovl_draw(uint8_t full)
     dlg_draw(full);
 }
 
+/* The pictures the dialog offers for "File": the .bmp files in the game's folder, its art folder, the top art folder and
+ * the top folder, as records in page PG_PICS (path, shown name). Read when the field is first used. */
+#define PIC_REC 80
+#define PIC_MAX 100
+static void pic_dir_scan(const char *dp)
+{
+    char *pp = pbuf;
+    uint8_t h = esx_f_opendir_ex(dp, OPENDIR_LFN_AND_SHORT), n;
+    const char *lfn, *sfn;
+    if (h == 0xff)
+        return;
+    while (pic_n < PIC_MAX && esx_f_readdir(h, ebuf) > 0) {
+        lfn = (const char *)ebuf + 1;
+        if ((ebuf[0] & ESX_DIR_A_DIR) || lfn[0] == '.' || !ends_with(lfn, "bmp"))
+            continue;
+        sfn = lfn + strlen(lfn) + 1;
+        pp[0] = 0;
+        if (strcmp(dp, ".")) {
+            strcpy(pp, dp);
+            strcat(pp, "/");
+        }
+        strcat(pp, sfn);
+        if (strlen(pp) > 45)
+            continue;
+        n = strlen(lfn) - 4;
+        far_map(PG_PICS);
+        memset(FAR_WIN + pic_n * PIC_REC, 0, PIC_REC);
+        strcpy((char *)FAR_WIN + pic_n * PIC_REC, pp);
+        memcpy(FAR_WIN + pic_n * PIC_REC + 46, lfn, n > 27 ? 27 : n);
+        pic_n++;
+    }
+    esx_f_closedir(h);
+}
+
+static void pic_gather(void)
+{
+    char *dp = (char *)bounce;
+    uint8_t k;
+    pic_ready = 1;
+    pic_n = 0;
+    for (k = 0; k < 4; k++) {
+        if (k >= 2 && !edit_dir) /* the top folder's own art folder is k 1 */
+            break;
+        if (k == 0)
+            dir_path(dirs_cur, edit_dir, dp);
+        else if (k == 1) {
+            if (edit_dir) {
+                dir_path(dirs_cur, edit_dir, dp);
+                strcat(dp, "/art");
+            } else
+                strcpy(dp, "art");
+        } else
+            strcpy(dp, k == 2 ? "art" : ".");
+        pic_dir_scan(dp);
+    }
+    pic_sel = 0;
+    pic_none = !pic_n;
+    far_map(PG_PICS);
+    for (k = 0; k < pic_n; k++)
+        if (!strcmp((char *)FAR_WIN + k * PIC_REC, ec.pic))
+            pic_sel = k + 1;
+}
+
+/* LEFT/RIGHT on "File": the next or previous picture (0 is "find one": the .bmp beside the game, or its loading screen). */
+static void pic_pick(void)
+{
+    if (!pic_ready)
+        pic_gather();
+    pic_sel = (pic_sel + pic_n + 1 + (pic_dir == 1 ? 1 : -1)) % (pic_n + 1);
+    ec.pic[0] = ec.label[0] = 0;
+    if (pic_sel) {
+        far_map(PG_PICS);
+        memcpy(ec.pic, FAR_WIN + (pic_sel - 1) * PIC_REC, 46);
+        memcpy(ec.label, FAR_WIN + (pic_sel - 1) * PIC_REC + 46, 28);
+    }
+}
+
 /* Make the working copy `ec` the game's customisation, and show it. */
 static void edit_sync(void)
 {
@@ -1967,9 +2057,10 @@ static void edit_sync(void)
         edit_made = 1;
     }
     *c = ec;
-    ent_ptr(base_cur, edit_e)->spare = ec.colour | (strcmp(ec.name, etitle) ? 0x10 : 0) | ((uint16_t)ec.crop << 8);
+    ent_ptr(base_cur, edit_e)->spare = cus_flags(&ec);
     draw_bars(); /* (the footer shows the name) */
-    ovl_draw(0);
+    ovl_draw(edit_full);
+    edit_full = 0;
 }
 
 /* The picture on the dialog's tile comes from the picture file; it is read again when it has been imported. */
@@ -2004,6 +2095,8 @@ static void edit_begin(void)
         return;
     edit_e = view_at(selected);
     e = ent_ptr(base_cur, edit_e);
+    edit_dir = e->dir;
+    pic_ready = pic_none = 0;
     strcpy(etitle, e->title);
     memset(&ec, 0, sizeof ec);
     ec.key = e->key;
@@ -2018,7 +2111,7 @@ static void edit_begin(void)
     pv_state = pv_rect = 0;
     edit_field = 0;
     edit_pos = strlen(ec.name);
-    dlg_y = scroll_px + 32;
+    dlg_y = scroll_px + 24;
     BIT_CLR(art_done, edit_e); /* the picture is read for the dialog */
     tgt_show = 0;              /* no selection frame over it */
     edit_on = 1;
@@ -2028,13 +2121,13 @@ static void edit_begin(void)
 
 static void edit_end(uint8_t keep)
 {
-    uint8_t crop = ec.crop;
+    uint8_t redo = ec.crop != edit_old.crop || strcmp(ec.pic, edit_old.pic);
     if (!keep) {
         ec = edit_old;
         edit_sync();
         if (edit_made && cus_n) /* it was new: drop it again */
             cus_n--;
-        if (crop != ec.crop) {
+        if (redo) {
             BIT_SET(imp_redo, edit_e);
             imp_idle = 0;
         }
@@ -2050,10 +2143,18 @@ static void edit_end(uint8_t keep)
 /* The result of dlg_key or dlg_char */
 static void edit_done(uint8_t r)
 {
-    if (r >= 2)
+    if (r >= 2 && r != 4)
         edit_end(r == 2);
     else if (r) {
-        if (edit_cropped) { /* a new window: import again */
+        if (r == 4) { /* another picture: the preview starts again too */
+            pic_pick();
+            edit_cropped = 1;
+            if (imp_active && imp_pv)
+                imp_abort();
+            pv_state = pv_rect = 0;
+            edit_full = 1; /* the preview's place is cleared */
+        }
+        if (edit_cropped) { /* a new window or file: import again */
             BIT_SET(imp_redo, edit_e);
             imp_idle = 0;
             if (imp_active && imp_e == edit_e && !imp_pv)

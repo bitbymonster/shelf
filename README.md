@@ -40,9 +40,12 @@ The selected tile has a sliding, pulsing frame made of sprites. GRAPH is still f
 - **Picture**: on the right the whole picture (the loading screen or the .bmp, scaled to 64x48 and drawn as it is read) with
   the window that is cut from it outlined; LEFT/RIGHT slide the window (the thumbnail on the left is imported again and
   changes a moment later). A picture of another shape is squeezed into the 4:3 box; the outline is still right.
+- **File**: LEFT/RIGHT go through the .bmp files nearby (the game's folder, its `art` folder, the top `art` folder, the top
+  folder; up to 100) and use the one shown instead of the automatic picture; "(automatic)" goes back to the usual search.
+  Useful for a screenshot that is not named like the game. It is imported at once, and the preview shows the new picture.
 - **Colour**: LEFT/RIGHT choose the tile's panel colour (eight).
 
-ENTER, EDIT or joystick fire keep the changes, BREAK puts everything back. They are saved in `shelf.cus` (up to 128 games); the
+ENTER, EDIT or joystick fire keep the changes, BREAK puts everything back. They are saved in `shelf.cus` (up to 64 games); the
 file name on the card is never touched, and sorting and filtering still use it.
 
 A file name in CamelCase is shown with spaces ("ManicMiner.nex" is "Manic Miner"); a picture called `ManicMiner.bmp` still matches.

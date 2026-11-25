@@ -25,7 +25,7 @@ void camel(char *d, const char *s, uint8_t n)
 }
 
 #define DLG_W 224
-#define DLG_H 128
+#define DLG_H 144
 #define DLG_COL (DLG_X / 4)
 #define DLG_TOP(y) ((uint8_t)(dlg_y + (y)))
 
@@ -54,14 +54,15 @@ void dlg_draw(uint8_t full)
         dbox(DLG_X + 1, 1, DLG_W - 2, 9, 0x92);
         dbox(PV_X - 1, PV_Y - 1, PV_W + 2, PV_H + 2, 0x92); /* the whole picture: the importer draws it (imp_band_done) */
     }
-    for (i = 0; i < 16; i++)
+    for (i = 0; i < 18; i++)
         tm_clear_rect(DLG_COL, (dlg_y / 8 + i) & 31, DLG_W / 4, 1);
     dtext(DLG_COL + 2, 0, "EDIT", T_HILITE);
     dtext(DLG_COL + 12, 0, etitle, T_WHITE);
     dtext(DLG_COL + 2, 3, "Name", f == 0 ? T_HILITE : T_DIM);
     dtext(DLG_COL + 2, 6, "Picture", f == 1 ? T_HILITE : T_DIM);
-    dtext(DLG_COL + 2, 12, "Colour", f == 2 ? T_HILITE : T_DIM);
-    dtext(DLG_COL + 2, 14, "UP/DOWN field   ENTER keep   BREAK undo", T_BAR);
+    dtext(DLG_COL + 2, 12, "File", f == 2 ? T_HILITE : T_DIM);
+    dtext(DLG_COL + 2, 14, "Colour", f == 3 ? T_HILITE : T_DIM);
+    dtext(DLG_COL + 2, 16, "UP/DOWN field   ENTER keep   BREAK undo", T_BAR);
     /* name: a box, the text, and the insertion point */
     dbox(DLG_X + 45, 22, 126, 11, f == 0 ? 0xff : 0x92);
     dbox(DLG_X + 46, 23, 124, 9, 0);
@@ -79,10 +80,14 @@ void dlg_draw(uint8_t full)
             l2_blit_rows(DLG_X + 48, 0, ART_W, ART_H - h1, ART_THUMB + h1 * ART_W);
         }
     }
+    /* file: the picture chosen by hand, or "automatic" (LEFT/RIGHT go through the .bmp files nearby) */
+    dbox(DLG_X + 45, 94, 126, 11, f == 2 ? 0xff : 0x92);
+    dbox(DLG_X + 46, 95, 124, 9, 0);
+    dtext(DLG_COL + 12, 12, ec.pic[0] ? ec.label : pic_none ? "(no .bmp found)" : "(automatic)", ec.pic[0] ? T_WHITE : T_DIM);
     /* colour: the eight panels, the chosen one outlined */
     for (i = 0; i < 8; i++) {
-        dbox(DLG_X + 45 + i * 20, 93, 18, 12, i == ec.colour ? (f == 2 ? 0xff : 0xfc) : C_BG);
-        dbox(DLG_X + 47 + i * 20, 95, 14, 8, panel_col[i][0]);
+        dbox(DLG_X + 45 + i * 20, 109, 18, 12, i == ec.colour ? (f == 3 ? 0xff : 0xfc) : C_BG);
+        dbox(DLG_X + 47 + i * 20, 111, 14, 8, panel_col[i][0]);
     }
 }
 
@@ -112,15 +117,15 @@ void dlg_rect(void)
 uint8_t dlg_key(uint16_t k)
 {
     uint8_t cr = ec.crop ? ec.crop : 9, n = strlen(ec.name), f = edit_field;
-    edit_cropped = 0;
+    edit_cropped = pic_dir = 0;
     if (k & (K_EDIT | K_FIRE))
         return 2;
     if (k & K_BREAK)
         return 3;
     if (k & K_UP)
-        f = f ? f - 1 : 2;
+        f = f ? f - 1 : 3;
     if (k & K_DOWN)
-        f = f == 2 ? 0 : f + 1;
+        f = f == 3 ? 0 : f + 1;
     edit_field = f;
     if (k & K_RIGHT) {
         if (f == 0 && edit_pos < n)
@@ -128,6 +133,8 @@ uint8_t dlg_key(uint16_t k)
         else if (f == 1 && cr < 17)
             ec.crop = cr + 1, edit_cropped = 1;
         else if (f == 2)
+            pic_dir = 1;
+        else if (f == 3)
             ec.colour = (ec.colour + 1) & 7;
     }
     if (k & K_LEFT) {
@@ -136,6 +143,8 @@ uint8_t dlg_key(uint16_t k)
         else if (f == 1 && cr > 1)
             ec.crop = cr - 1, edit_cropped = 1;
         else if (f == 2)
+            pic_dir = 255;
+        else if (f == 3)
             ec.colour = (ec.colour - 1) & 7;
     }
     if (edit_cropped && pv_rect)
@@ -144,7 +153,7 @@ uint8_t dlg_key(uint16_t k)
         memmove(ec.name + edit_pos - 1, ec.name + edit_pos, n - edit_pos + 1);
         edit_pos--;
     }
-    return k != 0;
+    return pic_dir ? 4 : k != 0;
 }
 
 /* A typed character: 0 nothing, 1 the name changed, 2 keep (ENTER). */
