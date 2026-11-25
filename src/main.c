@@ -25,6 +25,7 @@
 #include "shelf.h"
 #include "version.h"
 
+#define PG_OVL 83 /* bank 41's upper half: ovl.c, assembled at $E000 and paged into the window while it runs */
 #define MAX_ENTRIES 1024
 #define MAX_DIRS 1024
 #define MAX_DEPTH 4
@@ -93,7 +94,7 @@ struct entry {
     uint32_t key;                   /* 54 hash of "folder/FILE.NEX" (the history is kept under it) */
     uint16_t h16;                   /* 58 hash16 of the title */
     uint16_t fdate;                 /* 60 the NEX file's own date (FAT format) */
-    uint16_t spare;                 /* 62 run time, from shelf.cus and the history: colour 0-7 | 0x10 own name | 0x20 chosen picture | crop << 8 | SP_FAV */
+    uint16_t spare;                 /* 62 run time, from shelf.cus and the history: see SP_ in shelf.h */
 };
 struct skey { /* the first part of an entry: what sorting looks at */
     char title[LFN_SHOW + 1];
@@ -102,8 +103,6 @@ struct skey { /* the first part of an entry: what sorting looks at */
 };
 #define DYN_OFF 33 /* last, count, art: 6 bytes of run-time state (and spare, below) */
 #define DYN_LEN 6
-#define SP_FAV 0x8000u /* in spare: a favourite */
-#define SP_CROP(sp) (((sp) >> 8) & 0x7f)
 typedef char assert_entry_size[sizeof(struct entry) == 64 ? 1 : -1];
 typedef char assert_skey_size[sizeof(struct skey) == 41 ? 1 : -1];
 
@@ -123,7 +122,6 @@ typedef char assert_skey_size[sizeof(struct skey) == 41 ? 1 : -1];
 #define cmdbuf ((char *)0x5010)            /* 18: launch's command */
 #define home ((char *)0x5030)              /* 48: the folder Shelf started in; a failed launch may leave us elsewhere */
 #define scan_path ((char *)0x5060)         /* 32: the folder being scanned */
-#define edit_old (*(struct cus *)0x5190)   /* 111: ...and the one it started from */
 #define imp_redo ((uint8_t *)0x5220)       /* 128: bit set: import this picture again (its crop or file changed) */
 #define imp_bad ((uint8_t *)0x4e70)        /* 128: bit set: a picture that could not be imported; not tried again this run */
 
@@ -215,19 +213,12 @@ static uint8_t ends_with(const char *s, const char *ext) /* ext: "nex" */
            (s[n - 1] | 0x20) == ext[2];
 }
 
-/* A game's key: a hash of "folder/FILE.NEX" (djb2, case-folded, never 0). `dir` is "" for the top folder. */
+/* A game's key: a hash of "folder/FILE.NEX" (djb2, case-folded, never 0); `dir` is "" for the top folder. In ovl.c. */
+uint32_t ov_entry_key(const char *dir, const char *file);
 static uint32_t entry_key(const char *dir, const char *file)
 {
-    uint32_t h = 5381;
-    const char *p;
-    if (dir[0]) {
-        for (p = dir; *p; p++)
-            h = (h << 5) + h + (uint8_t)toupper(*p);
-        h = (h << 5) + h + '/';
-    }
-    for (p = file; *p; p++)
-        h = (h << 5) + h + (uint8_t)toupper(*p);
-    return h ? h : 1;
+    far_map(PG_OVL);
+    return ov_entry_key(dir, file);
 }
 
 /* ---- scanning ---- */
@@ -261,12 +252,14 @@ static void add_dir(const char *parent, const char *name, uint8_t depth, const c
 /* A file name's stem as a title: "ManicMiner" becomes "Manic Miner" (a space before an upper case letter that
  * follows a lower case one, or ends a run of capitals: "HTMLPage" is "HTML Page"). A name that has spaces
  * already is left alone. The pictures' names go through it too, so "ManicMiner.bmp" still finds its game. */
-#define PG_OVL 83 /* bank 41's upper half: ovl.c, assembled at $E000 and paged into the window while it runs */
 void camel(char *d, const char *s, uint8_t n); /* ovl.c */
 uint8_t imp_open_nex(uint32_t *off);
 uint8_t imp_open_bmp(uint32_t *offp);
 uint8_t imp_step(void);
 void dlg_rect(void);
+void grp_label(char *out);
+void grp_next(void);
+void grp_account(uint8_t keep);
 static void camel_in(char *d, const char *s, uint8_t n)
 {
     far_map(PG_OVL);
@@ -738,14 +731,15 @@ static void note_launch(uint32_t key)
  * colour, which window of the picture to take (crop) and a display name. Up to MAX_CUS games, in their own
  * page. attach_all copies colour, crop and "has a name" into each entry's `spare`. */
 #define MAX_CUS 1024
-#define CUS_PER_PG 73 /* records of 111 bytes in a page (8103 of 8192 bytes) */
+#define CUS_PER_PG 73 /* records of 112 bytes in a page (8176 of 8192 bytes) */
 #define SAVE_SYS 7680 /* in page PG_CUS: the system variables the interrupt table overwrites (rt_start) */
 static uint16_t cus_n;
+uint8_t gcount[GROUPS], grp_f, gtyping; /* the groups: members of each, the one shown, and the dialog's typing */
 
 /* what attach_all and the dialog put in an entry's `spare` */
 static uint16_t cus_flags(const struct cus *c)
 {
-    return c->colour | (c->name[0] ? 0x10 : 0) | (c->pic[0] ? 0x20 : 0) | ((uint16_t)c->crop << 8);
+    return c->colour | (c->name[0] ? SP_NAME : 0) | (c->pic[0] ? SP_PIC : 0) | ((uint16_t)c->group << 5) | ((uint16_t)c->crop << 9);
 }
 
 static struct cus *cus_at(uint16_t i)
@@ -797,8 +791,8 @@ static struct cus *cus_find(uint32_t key) /* in the window: use at once */
 
 static void cus_load(void)
 {
-    uint8_t h = esx_f_open("shelf.cus", ESX_MODE_R | ESX_MODE_OPEN_EXIST), hd[6];
-    uint16_t n = 0;
+    uint8_t h = esx_f_open("shelf.cus", ESX_MODE_R | ESX_MODE_OPEN_EXIST), hd[6], old = 1;
+    uint16_t n = 0, i;
     cus_n = 0;
     if (h == 0xff)
         return;
@@ -806,12 +800,21 @@ static void cus_load(void)
         n = hd[4];
     else if (!memcmp(hd, "SHC3", 4) && esx_f_read(h, hd + 5, 1) == 1)
         n = hd[4] | (hd[5] << 8);
+    else if (!memcmp(hd, "SHC4", 4) && esx_f_read(h, hd + 5, 1) == 1) {
+        n = hd[4] | (hd[5] << 8);
+        old = esx_f_read(h, gnames, GROUPS * GNAME) != GROUPS * GNAME; /* (the records follow the names) */
+    }
     if (n && n <= MAX_CUS) {
         cus_n = n;
-        if (cus_io(h, 0))
-            cus_hash_build();
-        else
+        if (old) /* records of 111 bytes: no group */
+            for (i = 0; i < n; i++) {
+                cus_at(i)->group = 0;
+                esx_f_read(h, cus_at(i), 111);
+            }
+        else if (!cus_io(h, 0))
             cus_n = 0;
+        if (cus_n)
+            cus_hash_build();
     }
     esx_f_close(h);
 }
@@ -823,8 +826,9 @@ static void cus_save(void)
     h = esx_f_open("shelf.cus", ESX_MODE_W | ESX_MODE_OPEN_CREAT_TRUNC);
     if (h == 0xff)
         return;
-    esx_f_write(h, "SHC3", 4);
+    esx_f_write(h, "SHC4", 4);
     esx_f_write(h, &cus_n, 2);
+    esx_f_write(h, gnames, GROUPS * GNAME);
     cus_io(h, 1);
     esx_f_close(h);
 }
@@ -1179,6 +1183,7 @@ static void attach_all(void)
     struct entry *e;
     struct cus *cu;
     rank_dirs();
+    memset(gcount, 0, GROUPS);
     memset(art_done, 0, MAX_ENTRIES / 8);
     memset(imp_bad, 0, MAX_ENTRIES / 8);
     memset(imp_redo, 0, MAX_ENTRIES / 8);
@@ -1196,6 +1201,8 @@ static void attach_all(void)
         sp = 0;
         if (cus_n && (cu = cus_find(key)) != 0)
             sp = cus_flags(cu);
+        if (SP_GROUP(sp))
+            gcount[SP_GROUP(sp) - 1]++;
         e = ent_ptr(base_cur, i);
         e->spare = sp | (fav ? SP_FAV : 0);
         e->last = last;
@@ -1209,10 +1216,13 @@ static uint16_t selected; /* position in view[] */
 static void rebuild_view(uint16_t keep, uint8_t resort)
 {
     uint16_t i, e, n;
+    struct entry *p;
     if (resort)
         sort_order();
     view_count = 0;
-    if (!flen) {
+    if (grp_f && !gcount[grp_f - 1])
+        grp_f = 0; /* nobody is left in it */
+    if (!flen && !grp_f) {
         view_count = cur_count;
         for (i = 0; i < cur_count; i += 64) { /* order is in another page: copy through main memory */
             n = cur_count - i < 64 ? cur_count - i : 64;
@@ -1224,7 +1234,8 @@ static void rebuild_view(uint16_t keep, uint8_t resort)
     } else
         for (i = 0; i < cur_count; i++) {
             e = ORD(i);
-            if (matches(ent_ptr(base_cur, e)->title))
+            p = ent_ptr(base_cur, e);
+            if ((!grp_f || SP_GROUP(p->spare) == grp_f) && matches(p->title))
                 VIEW(view_count++) = e;
         }
     selected = 0;
@@ -1342,7 +1353,7 @@ static uint8_t imp_start(uint16_t e, uint8_t pv)
         BIT_CLR(imp_redo, e);
     ent_get(base_cur, e, &imp_ent);
     imp_nex = !imp_ent.stime && !imp_ent.sdate; /* no .bmp found by the scan: the game's own loading screen */
-    cp = imp_ent.spare & 0x20 ? cus_find(imp_ent.key) : 0; /* a picture chosen in the dialog */
+    cp = imp_ent.spare & SP_PIC ? cus_find(imp_ent.key) : 0; /* a picture chosen in the dialog */
     if (cp) {
         imp_nex = 0;
         strcpy(path, cp->pic);
@@ -1532,7 +1543,7 @@ const uint8_t panel_col[8][2] = {{C_PANEL, C_PANEL_SEL}, {0x84, 0xe0}, {0x14, 0x
 static void show_name(struct entry *e)
 {
     struct cus *c;
-    if ((e->spare & 0x10) && (c = cus_find(e->key)) != 0)
+    if ((e->spare & SP_NAME) && (c = cus_find(e->key)) != 0)
         strcpy(e->title, c->name);
 }
 
@@ -1673,34 +1684,24 @@ static void redraw_tile(uint16_t i)
 
 /* Header and footer text. The tilemap's rows 0-1 and 2-3 are never used by the grid (its text is in
  * rows 5-6 of each 8-row cell), and the Copper shows them at the top and bottom of the screen. */
+char *ov_put_num(char *p, uint16_t n); /* in ovl.c: numbers and dates as text */
+char *ov_put_date(char *p, uint16_t d);
 static char *put_num(char *p, uint16_t n)
 {
-    if (n >= 1000)
-        *p++ = '0' + n / 1000;
-    if (n >= 100)
-        *p++ = '0' + n / 100 % 10;
-    if (n >= 10)
-        *p++ = '0' + n / 10 % 10;
-    *p++ = '0' + n % 10;
-    return p;
+    far_map(PG_OVL);
+    return ov_put_num(p, n);
 }
-
-static char *put_date(char *p, uint16_t d) /* "24 Nov 2026" */
+static char *put_date(char *p, uint16_t d)
 {
-    static const char mon[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
-    p = put_num(p, d & 31);
-    *p++ = ' ';
-    memcpy(p, mon + (((d >> 5) & 15) - 1) * 3, 3);
-    p += 3;
-    *p++ = ' ';
-    return put_num(p, 1980 + (d >> 9));
+    far_map(PG_OVL);
+    return ov_put_date(p, d);
 }
-
 
 static void draw_bars(void)
 {
     char *dbuf = (char *)bounce, buf[40], *p;
     struct rec *r;
+    uint16_t rd;
     tm_target(1);
     tm_clear_rect(0, 0, TM_COLS, 4);
     strcpy(buf, "sort: ");
@@ -1708,15 +1709,17 @@ static void draw_bars(void)
     if (sort_rev)
         strcat(buf, " (reversed)");
     tm_text(14, 0, buf, T_BAR, 36);
-    tm_text(52, 0, "TRUE/INV: sort  EXTEND: fav", T_DIM, 27);
-    tm_text(38, 0, BUILD_LABEL, T_DIM, 13); /* which build this is */
+    far_map(PG_OVL);
+    grp_label(buf); /* the group shown (GRAPH changes it) */
+    tm_text(52, 0, buf, grp_f ? T_HILITE : T_DIM, 19);
+    tm_text(72, 0, BUILD_LABEL, T_DIM, 8); /* which build this is */
     /* second line: the filter being typed, and how many it leaves */
     strcpy(buf, "find: ");
     strcat(buf, filter);
     strcat(buf, "_");
     tm_text(14, 1, buf, T_WHITE, 33); /* (the logo, a sprite, is at the left of both lines) */
     p = buf;
-    if (flen) {
+    if (flen || grp_f) {
         p = put_num(p, view_count);
         strcpy(p, " of ");
         p += 4;
@@ -1735,6 +1738,7 @@ static void draw_bars(void)
         tm_text(2, 2, be.title, T_WHITE, 32);
         tm_text(2, 3, dbuf[0] ? dbuf : ".", T_BAR, 40);
         r = find_rec(be.key); /* the date of the last launch is in the history */
+        rd = r ? r->date : 0; /* (the window is the overlay's while text is made) */
         p = buf;
         if (!be.count)
             strcpy(p, "never played");
@@ -1742,9 +1746,9 @@ static void draw_bars(void)
             strcpy(p, "played ");
             p = put_num(p + 7, be.count);
             *p++ = 'x';
-            if (r && sane_date(r->date, 40)) {
+            if (sane_date(rd, 40)) {
                 strcpy(p, ", last ");
-                p = put_date(p + 7, r->date);
+                p = put_date(p + 7, rd);
             }
             *p = 0;
         }
@@ -1755,7 +1759,7 @@ static void draw_bars(void)
             tm_text(44, 3, buf, T_DIM, 20);
         }
         /* where the picture came from, or why there is none (a .bmp that could not be read shows here) */
-        tm_text(62, 3, be.spare & 0x20 ? "pic: chosen" : be.art != NONE16 ? (be.stime | be.sdate ? "pic: .bmp" : "pic: NEX screen") :
+        tm_text(62, 3, be.spare & SP_PIC ? "pic: chosen" : be.art != NONE16 ? (be.stime | be.sdate ? "pic: .bmp" : "pic: NEX screen") :
                        BIT_GET(imp_bad, view_at(selected)) ? (be.stime | be.sdate ? "pic: .bmp unreadable" : "pic: none in NEX") :
                        be.stime | be.sdate ? "pic: waiting" : "pic: none yet", T_DIM, 18);
     } else
@@ -2270,6 +2274,7 @@ static void edit_begin(void)
     edit_made = 0;
     pv_state = pv_rect = 0;
     edit_field = 0;
+    gtyping = 0;
     edit_pos = strlen(ec.name);
     dlg_y = scroll_px + 24;
     BIT_CLR(art_done, edit_e); /* the picture is read for the dialog */
@@ -2293,12 +2298,18 @@ static void edit_end(uint8_t keep)
             BIT_SET(imp_redo, edit_e);
             imp_idle = 0;
         }
-    } else
+    } else {
+        edit_sync(); /* (a new group's name was settled by the key that kept it) */
+        far_map(PG_OVL);
+        grp_account(1);
         cus_save();
+    }
     if (imp_active && imp_pv) /* it draws on the screen */
         imp_abort();
     imp_pv = 0;
     edit_on = 0;
+    if (keep)
+        rebuild_view(edit_e, 0); /* its group may have changed what is shown */
     draw_all(); /* the grid again, and the frame */
 }
 
@@ -2442,6 +2453,12 @@ void main(void)
             move_sel(selected - 1);
         if ((pressed & K_RIGHT) && selected + 1 < view_count)
             move_sel(selected + 1);
+        if (pressed & K_GRAPH) { /* the next group */
+            snd_p = FX_MOVE;
+            far_map(PG_OVL);
+            grp_next();
+            refresh_view(0);
+        }
         if (pressed & K_TRUE_VIDEO) { /* next sort order */
             sort_mode = (sort_mode + 1) % SORT_N;
             refresh_view(1);

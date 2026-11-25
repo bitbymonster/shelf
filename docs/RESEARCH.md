@@ -659,3 +659,14 @@ so they never showed as games. (The picture pairing pass did not skip them, but 
   (by the file's length), and a short read never draws.
 - The program's uninitialised variables (210 bytes) moved to $4CF0 in bank 5 (`CRT_ORG_BSS` in the Makefile; the folders' rank
   array that was there moved to a page long ago): the program ends at $DF90, 112 bytes below the window.
+
+### 29. Groups
+- One group per game (0 = none, 1-12), chosen in the dialog's fifth field (Group) and shown one at a time with GRAPH. The group is in
+  the entry's `spare` (colour 0-2, SP_NAME 3, SP_PIC 4, group 5-8, crop 9-13, SP_FAV 15), the customisation record (`group`, last, so
+  the older 111-byte records still read) and the names are in `gnames` ($5080, 12 x 13 bytes), saved in `shelf.cus` (`SHC4`:
+  count, names, records; `SHC2`/`SHC3` still load).
+- `gcount[]` (members of each) is made in `attach_all` and kept by `grp_account` when a dialog is kept; a group nobody is in is
+  skipped by GRAPH and the dialog, and its slot is free for a new name. A new name is only made when the dialog is kept.
+- The group logic (cycling, the dialog's field, making a name) is in the overlay and touches only main memory. `entry_key`,
+  `put_num` and `put_date` moved to the overlay too, for the room (resident program now ends at $DF0C).
+- The header lost its hint line ("TRUE/INV: sort  EXTEND: fav") for the group and the build label.

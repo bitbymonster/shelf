@@ -25,6 +25,7 @@ Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `
 | DELETE | remove the last filter character |
 | BREAK | clear the filter, or with none rescan the folders |
 | joystick | directions move, fire launches |
+| GRAPH | show the next group (all games, then each group that has games in it) |
 | EXTEND | toggle the selected game as a favourite: favourites are pinned to the top (red heart badge), then the sort order applies |
 | TRUE VIDEO | next sort order: name, last played, most played, folder, recently added (by the file's date) |
 | INV VIDEO | reverse the sort order |
@@ -44,6 +45,9 @@ The selected tile has a sliding, pulsing frame made of sprites. GRAPH is still f
   folder; up to 100) and use the one shown instead of the automatic picture; "(automatic)" goes back to the usual search.
   Useful for a screenshot that is not named like the game. It is imported at once, and the preview shows the new picture.
 - **Colour**: LEFT/RIGHT choose the tile's panel colour (eight).
+- **Group**: LEFT/RIGHT choose none, one of the groups that have games in them, or *new*; typing in the field makes a new
+  group (up to 12, names of 12 characters; a group with no games disappears and its place can be used again). The header shows
+  which group GRAPH has selected.
 
 ENTER, EDIT or joystick fire keep the changes, BREAK puts everything back. They are saved in `shelf.cus` (up to 1024 games); the
 file name on the card is never touched, and sorting and filtering still use it.

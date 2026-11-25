@@ -21,7 +21,17 @@
 #define K_EXTEND 0x0100u   /* B1 bit 0 */
 #define K_FIRE 0x0010u     /* joystick fire (B0 bit 4 is the "." key, which is masked out) */
 
-/* A game's customisation (shelf.cus): the panel colour, the picture's window, its own name. */
+/* What the entry's `spare` holds (run time, from shelf.cus and the history): colour 0-7, SP_NAME (it has its own name),
+ * SP_PIC (a picture chosen by hand), its group (0 = none, 1-12), the crop window, and SP_FAV. */
+#define SP_NAME 0x08u
+#define SP_PIC 0x10u
+#define SP_GROUP(sp) (((sp) >> 5) & 15)
+#define SP_CROP(sp) (((sp) >> 9) & 31)
+#define SP_FAV 0x8000u
+#define GROUPS 12   /* the groups a library can have */
+#define GNAME 13    /* a group's name: 12 characters and the end */
+
+/* A game's customisation (shelf.cus): the panel colour, the picture's window, its own name, its group. */
 struct cus {
     uint32_t key;
     uint8_t colour; /* 0-7, an index into panel_col */
@@ -29,9 +39,17 @@ struct cus {
     char name[LFN_SHOW + 1];
     char pic[46];   /* a picture chosen by hand: its path (8.3 names), "" = find one */
     char label[28]; /* ...and its name as shown */
+    uint8_t group;  /* 0 = none, 1-GROUPS: which of the names in gnames (added last so older, shorter records still read) */
 };
 
-#define ec (*(struct cus *)0x5120)  /* 111: the edit dialog's working copy of a customisation */
+#define gnames ((char *)0x5080)       /* GROUPS * GNAME = 156: the groups' names ("" = unused) */
+#define gnew ((char *)0x4ef0)         /* 16: a group's name being typed in the dialog */
+#define edit_old (*(struct cus *)0x5190) /* 112: the working copy as the dialog opened it */
+extern uint8_t gcount[GROUPS];       /* how many games are in each group */
+extern uint8_t grp_f;                /* the group shown: 0 = all, else 1-GROUPS */
+extern uint8_t gtyping;              /* the dialog's group field is a name being typed */
+
+#define ec (*(struct cus *)0x5120)  /* 112: the edit dialog's working copy of a customisation */
 #define etitle ((char *)0x5200)     /* 32: the game's own title */
 #define ART_W 72
 #define ART_H 36
