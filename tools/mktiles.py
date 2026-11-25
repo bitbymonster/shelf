@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Build src/tiles.asm: the 4bpp tilemap patterns for ASCII 32..127, from src/font8x8.h.
+"""Build src/tiles.asm: the 4bpp tilemap patterns for ASCII 32..127, from src/font8x8.h, and the header logo
+(src/shelf.png, 48x16) as three 16x16 8-bit sprite patterns with their palette colours.
 
 Pixel value 1 = ink, 0 = transparent; two pixels per byte, the left one in the high nibble, as the tilemap
 wants them (see video.c). The data goes in 16K bank 40 (8K pages 80 and 81), which the NEX loader fills
@@ -19,4 +20,26 @@ for i in range(96):
             lo = 1 if b & (0x40 >> (pair * 2)) else 0
             row.append((hi << 4) | lo)
     out.append('        defb    ' + ','.join('$%02x' % v for v in row))
+# The logo, after the tiles (offset 3072): a colour count, the colours (RRRGGGBB, for sprite palette
+# entries 4 up), padded to 32 bytes, then the three patterns of 256 bytes, left to right, row by row.
+from PIL import Image
+im = Image.open('src/shelf.png').convert('RGB')
+assert im.size == (48, 16)
+def q(c):
+    return ((c[0] * 7 + 127) // 255) << 5 | ((c[1] * 7 + 127) // 255) << 2 | ((c[2] * 3 + 127) // 255)
+cols = []
+pix = [[0] * 48 for _ in range(16)]
+for y in range(16):
+    for x in range(48):
+        v = q(im.getpixel((x, y)))
+        if v not in cols:
+            cols.append(v)
+        pix[y][x] = 4 + cols.index(v)
+assert len(cols) <= 28
+head = [len(cols)] + cols
+head += [0] * (32 - len(head))
+out.append('        defb    ' + ','.join('$%02x' % v for v in head))
+for n in range(3):
+    for y in range(16):
+        out.append('        defb    ' + ','.join('$%02x' % pix[y][n * 16 + x] for x in range(16)))
 open('src/tiles.asm', 'w').write('\n'.join(out) + '\n')

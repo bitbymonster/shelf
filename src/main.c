@@ -1813,14 +1813,13 @@ static void draw_bars(void)
     tm_target(1);
     tm_clear_rect(0, 0, TM_COLS, 4);
     if (edit_on) {
-        tm_text(2, 0, "EDIT", T_HILITE, 4);
-        tm_text(8, 0, "colour: LEFT/RIGHT  picture: UP/DOWN  ENTER: keep  BREAK: undo", T_BAR, 71);
+        tm_text(14, 0, "EDIT", T_HILITE, 4);
+        tm_text(19, 0, "LEFT/RIGHT colour  UP/DOWN picture  ENTER keep  BREAK undo", T_BAR, 61);
         strcpy(buf, "name: ");
         strcat(buf, ec.name);
         strcat(buf, "_");
-        tm_text(2, 1, buf, T_WHITE, 40);
+        tm_text(14, 1, buf, T_WHITE, 40);
     } else {
-        tm_text(2, 0, "SHELF", T_HILITE, 5);
         strcpy(buf, "sort: ");
         strcat(buf, sort_names[sort_mode]);
         if (sort_rev)
@@ -1831,7 +1830,7 @@ static void draw_bars(void)
         strcpy(buf, "find: ");
         strcat(buf, filter);
         strcat(buf, "_");
-        tm_text(2, 1, buf, T_WHITE, 34);
+        tm_text(14, 1, buf, T_WHITE, 33); /* (the logo, a sprite, is at the left of both lines) */
         p = buf;
         if (flen) {
             p = put_num(p, view_count);
@@ -1840,7 +1839,7 @@ static void draw_bars(void)
         }
         p = put_num(p, cur_count);
         strcpy(p, " items");
-        tm_text(44, 1, buf, T_BAR, 18);
+        tm_text(47, 1, buf, T_BAR, 17);
         if (scanning)
             tm_text(64, 1, "scanning...", T_BAR, 11);
         else if (imp_active)

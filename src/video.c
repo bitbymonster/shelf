@@ -152,9 +152,12 @@ void video_wait_frame(void)
 #define PAT_HBAR 1
 #define PAT_VBAR 2
 #define PAT_BLACK 3
+#define PAT_LOGO 4 /* 4-6: the logo, three 16x16 pieces, 8 bits, palette entries 4 up (in bank 40, after the tiles) */
 #define SPR_FRAME 0
 #define SPR_BARS 8
 #define SPR_MARGINS 14
+#define SPR_LOGO 20
+#define LOGO_OFF 3072 /* in the tile pages: a count, the colours (padded to 32 bytes), the patterns */
 #define SPR_TRANSP 0xe3
 
 static void sprite(uint8_t n, uint16_t x, uint8_t y, uint8_t a2, uint8_t pattern, uint8_t a4)
@@ -212,7 +215,13 @@ static void sprites_init(void)
     ZXN_WRITE_REG(0x41, 0x0d);         /* 1: the bar colour */
     ZXN_WRITE_REG(0x41, 0xfc);         /* 2: the frame colour, which video_frame_colour() pulses */
     ZXN_WRITE_REG(0x41, 0x00);         /* 3: black */
+    far_map(PG_TILES); /* the logo: patterns and colours come from the tile bank */
+    ZXN_WRITE_REG(NR_PAL_INDEX, 4);
+    for (i = 0; i < FAR_WIN[LOGO_OFF]; i++)
+        ZXN_WRITE_REG(0x41, FAR_WIN[LOGO_OFF + 1 + i]);
     for (i = 0; i < 3; i++) {
+        pattern_upload(PAT_LOGO + i, FAR_WIN + LOGO_OFF + 32 + i * 256);
+        sprite(SPR_LOGO + i, i * 16, SCR_TOP, 0, PAT_LOGO + i, 0);
         sprite(SPR_BARS + i, i * 128, SCR_TOP, 0, PAT_SOLID, 0x18);                  /* header: 3 x 128 px (8x wide) */
         sprite(SPR_BARS + 3 + i, i * 128, SCR_TOP + FOOTER_Y, 0, PAT_SOLID, 0x18);   /* footer */
         sprite(SPR_MARGINS + i, i * 128, 0, 0, PAT_BLACK, 0x18);                     /* above the header */

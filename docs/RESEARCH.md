@@ -544,3 +544,10 @@ The footer's second line shows, for the selected game: `played 12x, last 24 Nov 
   while scanning, importing and editing; the stack must not grow into the scan buffer at $5D00-$5E1F.
 - Not done: renaming does not change the sort or the filter (they use the file's title); no way to pick a custom
   picture file; no per-game reset key other than BREAK while editing.
+
+## 23. The header logo (round 17)
+
+`src/shelf.png` (48x16, opaque) is shown at the left of the header as three 16x16 8-bit sprites (slots 20-22, in front of the
+bars; the text is a tilemap, so it must keep clear: the header text starts at column 14). `tools/mktiles.py` turns the PNG into data after the tile
+patterns in bank 40 (a colour count and colours for sprite palette entries 4 up, then the three patterns), and
+`sprites_init` uploads them from the window. Changing the logo: replace the PNG (48x16, up to 28 colours) and run the tool. BSS ends at $DEF3.
