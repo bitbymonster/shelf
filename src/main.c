@@ -899,6 +899,7 @@ static void art_open(void)
 {
     uint8_t hd[8], p;
     uint16_t j, left, chunk;
+    struct esx_stat st;
     go_home();
     art_reset_tables();
     imp_idle = 0;
@@ -909,6 +910,10 @@ static void art_open(void)
     if (esx_f_read(art_fh, hd, 8) != 8 || memcmp(hd, "SAR3", 4) || hd[6] != ART_W || hd[7] != ART_H ||
         (j = hd[4] | (hd[5] << 8)) > ART_MAX)
         goto bad;
+    /* a picture appended but never flushed (the card was pulled or the machine reset) is not in the file: its title is */
+    if (!esx_f_fstat(art_fh, &st))
+        while (j && st.size < ART_DATA_OFF + (uint32_t)j * ART_BYTES)
+            j--;
     for (p = 0, left = j; left; p++, left -= chunk) {
         chunk = left > 128 ? 128 : left; /* half a page at a time: see ent_io */
         far_map(PG_ART_T + (p >> 1));
@@ -1451,6 +1456,7 @@ static void imp_finish(void)
     }
     ent_ptr(base_cur, imp_e)->art = imp_rec;
     BIT_CLR(art_done, imp_e); /* so it is shown */
+    esx_f_sync(art_fh); /* the file's length is only on the card once it is flushed */
     imp_abort();
 }
 

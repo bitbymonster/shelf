@@ -651,3 +651,11 @@ so they never showed as games. (The picture pairing pass did not skip them, but 
 - A short read of a picture (the atlas file does not hold all of it) no longer shows what the picture buffer held last (which was
   the picture the dialog had read): the tile is left as it was and the picture is imported again. Same in the dialog.
 - The program ends at $DFE1: 31 bytes left. The next feature has to move code into the overlay or save space first.
+- **Enduro Rush Demo's art (found on the user's card).** `shelf.art` listed 9 pictures but held pixels for 8: the 9th title and the
+  count are in the part of the file that already existed, but the picture is appended at the end, and that new length is only
+  on the card when the file is flushed (closed or `esx_f_sync`) - Shelf never closed it before launching, so a reset or pulled
+  card lost the newest pictures but kept their titles. Reading the missing picture returned nothing, and the tile showed the
+  buffer's last contents. Now `imp_finish` flushes (`esx_f_sync`), `art_open` drops titles whose pictures are not in the file
+  (by the file's length), and a short read never draws.
+- The program's uninitialised variables (210 bytes) moved to $4CF0 in bank 5 (`CRT_ORG_BSS` in the Makefile; the folders' rank
+  array that was there moved to a page long ago): the program ends at $DF90, 112 bytes below the window.
