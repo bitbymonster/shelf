@@ -33,12 +33,18 @@ Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `
 
 The selected tile has a sliding, pulsing frame made of sprites. GRAPH is still free (grouping).
 
-**Edit screen** (EDIT; the header changes, the tile updates as you go): LEFT/RIGHT change the panel colour (eight),
-UP/DOWN move the window of the picture that is cut out of it (for a picture of the wrong shape: it is imported
-again, so the tile changes a moment later), and typing changes the display name (letters, digits and space;
-CAPS SHIFT for capitals; DELETE). ENTER, EDIT or joystick fire keep the changes, BREAK puts everything back. They
-are saved in `shelf.cus` (up to 128 games); the file name on the card is never touched, and sorting and
-filtering still use it.
+**Edit dialog** (EDIT): a box in the middle of the screen with a list of things to change; UP/DOWN move through it.
+
+- **Name** (the default): a text field with an insertion point. LEFT/RIGHT move it, typing inserts (letters, digits, space; CAPS SHIFT for
+  capitals), DELETE removes the character before it.
+- **Picture**: LEFT/RIGHT slide the window that is cut out of a picture of the wrong shape (it is imported again, and the
+  picture in the box changes a moment later; the small diagram shows where the window is).
+- **Colour**: LEFT/RIGHT choose the tile's panel colour (eight).
+
+ENTER, EDIT or joystick fire keep the changes, BREAK puts everything back. They are saved in `shelf.cus` (up to 128 games); the
+file name on the card is never touched, and sorting and filtering still use it.
+
+A file name in CamelCase is shown with spaces ("ManicMiner.nex" is "Manic Miner"); a picture called `ManicMiner.bmp` still matches.
 
 ## Library size
 

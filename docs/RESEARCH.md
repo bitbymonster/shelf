@@ -565,3 +565,30 @@ reads the folder, command and entry copies from it, and a failed launch needs `h
 - The IM2 vector table overwrote the system variables at $5b00-$5c5f (BANKM at $5b5c and the rest: nexload's return
   path and the dot commands read them); `rt_start`/`rt_stop` now save and restore that block (page 57, offset 6144).
 - Not restored: the Layer 2 and tilemap palettes (a program sets its own). BSS ends at $DFDC: 36 bytes of room left.
+
+
+## 25. The edit dialog, and code that lives in a bank
+
+**CamelCase.** `camel()` (ovl.c) turns a file's stem into a title: a space goes before a capital that follows a lower case
+letter, or that ends a run of capitals ("HTMLPage" -> "HTML Page"). A name with a space in it is left alone. Titles are what
+pictures are matched by (the atlas, the .bmp pairing, `find_sidecar`), so the stem of every .bmp goes through the same function; a
+library scanned before this keeps old titles until a rescan changes the entries, and its pictures are imported once more.
+
+**The dialog.** A box 224x128 centred on the screen (`DLG_*`), drawn into the grid's own Layer 2 ring and tilemap, so no extra video
+memory. The ring is 256 lines and the grid scrolls by whole rows, so the box's top is `(scroll_px + 32) & 255`; every rectangle
+and the picture are drawn in two parts when that wraps (`dbox`, and the split blit in `dlg_draw`). The grid's rows are not touched
+while it is open (the selection frame is hidden, art_pump does not run, EDIT is refused while a scan runs or the grid scrolls);
+closing calls `draw_all`. The box is painted once (`full`), then only the fields change. The picture is read from `shelf.art`
+into the thumbnail buffer and shown in the box; it is read again when an import for that game finishes.
+
+**Code in a bank.** The program had 36 bytes left under $E000, so the dialog's drawing and key handling (and `camel`) are in
+`src/ovl.c`, which starts with `#pragma codeseg BANK_41_H`: z88dk assembles that section for $E000 and the NEX loader puts it in
+page 83 (bank 41's upper half). Resident code calls in with `far_map(PG_OVL); fn();`, so the code appears in the paging window.
+That is all the mechanism there is. Rules: overlay code must not touch the window (no `ent_ptr`, `view_at`, `cus_find`: they would
+unmap the code that is running), must not call anything that does, and is only entered from the main loop (the interrupt never uses
+the window). It shares definitions with main.c through `src/shelf.h`. (`#pragma codeseg` in the middle of main.c does not work
+reliably: the section ended up on the wrong functions. Use a file of its own.) Bank 41 has 6.5K free for more of this.
+The cost of a call is one NextReg write.
+
+Not done yet: showing the whole loading screen with the crop rectangle on it (needs the importer to make a small copy of the
+whole source), and choosing a picture file by hand. The crop diagram in the Picture row is a stand-in.
