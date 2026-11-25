@@ -489,3 +489,18 @@ Order of sources for a game: a `.bmp` beside it, a `.bmp` in an `art` folder, th
 
 **Verified in JNext:** art folders (top and per folder), NEX screens (Layer 2 and ULA examples) compared with
 `mkart.py`. **Not verified:** hardware, LoRes screens (no test NEX), NEX files with the default palette.
+
+## 20. Metadata in the footer (round 14)
+
+The footer's second line shows, for the selected game: `played 12x, last 24 Nov 2026` (or `never played`) and
+`file 3 Jan 2024`, beside the title and the long folder path (cut at 40 columns).
+
+- **Last played** is a FAT date saved in the launch history (record grew from 9 to 11 bytes; file `SHL4`, older
+  files still load). It comes from `esx_m_getdate` at launch and is stored (and shown) only if it looks set:
+  year 2020 or later, month 1-12, day 1+. A Next without a battery reads an unset clock; those launches still
+  count, and still sort by the running launch number, but get no date.
+- **"Added" is not recorded.** What is shown as `file` is the NEX file's own date from the directory entry (kept in
+  the entry, cache `SHX6`), shown if it is 2017 or later. A true "first seen" date would need a set clock and a
+  record for every game, not just launched ones; not done.
+- To make room the entry keeps the 8.3 name without ".nex" (9 bytes instead of 13), which freed the field for the date.
+- The build needs `--max-allocs-per-node 200000` to fit (about 105 s to compile); BSS ends at $DD79 (about 630 bytes of stack).

@@ -101,10 +101,12 @@ struct entry {
     uint16_t last, count;           /* 33 launch history */
     uint16_t art;                   /* 37 atlas record, NONE16 = none */
     uint16_t rank;                  /* 39 place in the alphabetical order of titles (rank_all); saved in the cache */
-    char file[13];                  /* 41 8.3 name, what is launched */
-    uint16_t stime, sdate;          /* 54 time and date of a .bmp beside it with the same name; 0, 0 = none */
-    uint32_t key;                   /* 58 hash of "folder/FILE" (the history is kept under it) */
-    uint16_t h16;                   /* 62 hash16 of the title */
+    char file[9];                   /* 41 8.3 name without ".nex", what is launched */
+    uint16_t stime, sdate;          /* 50 time and date of a .bmp beside it with the same name; 0, 0 = none */
+    uint32_t key;                   /* 54 hash of "folder/FILE.NEX" (the history is kept under it) */
+    uint16_t h16;                   /* 58 hash16 of the title */
+    uint16_t fdate;                 /* 60 the NEX file's own date (FAT format) */
+    uint16_t spare;                 /* 62 */
 };
 struct skey { /* the first part of an entry: what sorting looks at */
     char title[LFN_SHOW + 1];
@@ -270,7 +272,8 @@ static void add_entry(uint8_t d, const char *dpath, const char *lfn, const char 
         n = LFN_SHOW;
     memset(&ne, 0, sizeof ne);
     memcpy(ne.title, lfn, n);
-    strcpy(ne.file, sfn);
+    memcpy(ne.file, sfn, strlen(sfn) - 4); /* without ".NEX" */
+    ne.fdate = sfn[strlen(sfn) + 4] << 8 | (uint8_t)sfn[strlen(sfn) + 3]; /* readdir: time, then date, after the names */
     ne.dir = d;
     ne.art = NONE16;
     ne.key = entry_key(d ? dpath : "", sfn);
@@ -444,7 +447,7 @@ static void scan_step(void)
  * means rescan. Only written when it changed. */
 #define IDX_NAME "shelf.idx"
 struct idx_head {
-    char magic[4];  /* "SHX5" */
+    char magic[4];  /* "SHX6" */
     uint16_t esize; /* sizeof(struct entry): a rebuilt Shelf with a new layout ignores an old file */
     uint16_t count;
     uint16_t pool;  /* bytes of the long-name pool in use */
@@ -494,7 +497,7 @@ static void idx_load(void)
     dirset_init(dirs_cur);
     if (h == 0xff)
         return;
-    if (esx_f_read(h, &hd, sizeof hd) == sizeof hd && !memcmp(hd.magic, "SHX5", 4) && hd.esize == sizeof(struct entry) &&
+    if (esx_f_read(h, &hd, sizeof hd) == sizeof hd && !memcmp(hd.magic, "SHX6", 4) && hd.esize == sizeof(struct entry) &&
         hd.count <= MAX_ENTRIES && hd.ndirs && hd.pool >= POOL_TEXT && hd.pool <= POOL_MAX) {
         ok = far_io(h, DPG(dirs_cur), 0, (uint16_t)hd.ndirs << 5, 0) && far_io(h, PPG(dirs_cur), 0, hd.pool, 0) &&
              ent_io(h, hd.count, 0);
@@ -515,7 +518,7 @@ static void idx_save(void)
     h = esx_f_open(IDX_NAME, ESX_MODE_W | ESX_MODE_OPEN_CREAT_TRUNC);
     if (h == 0xff)
         return;
-    memcpy(hd.magic, "SHX5", 4);
+    memcpy(hd.magic, "SHX6", 4);
     hd.esize = sizeof(struct entry);
     hd.count = cur_count;
     hd.ndirs = dcount(dirs_cur);
@@ -538,6 +541,7 @@ static uint8_t still_there(const struct entry *e)
         strcat(path, "/");
     }
     strcat(path, e->file);
+    strcat(path, ".nex");
     return !esx_f_stat(path, &st);
 }
 
@@ -553,7 +557,9 @@ struct rec {
     uint16_t last; /* launch sequence number; 0 = never */
     uint16_t count;
     uint8_t fav; /* 1 = favourite: pinned to the top of the list */
+    uint16_t date; /* FAT date of the last launch, 0 if the clock looked unset */
 };
+#define REC_SIZE 11
 struct state_head {
     char magic[4]; /* "SHL3" */
     uint16_t seq;
@@ -574,7 +580,7 @@ static struct rec *recs(void)
 
 /* A hash table over the records (slot -> record number, 0xffff = empty), in the same page after them: a
  * lookup is one probe instead of a scan, which matters when attach_all asks once per game. */
-#define ST_HASH 5120
+#define ST_HASH 5632
 #define ST_SLOTS 1024
 static void rec_hash_add(uint16_t i, uint32_t key)
 {
@@ -613,15 +619,24 @@ static void state_load(void)
     rec_hash_build(); /* empty */
     if (h == 0xff)
         return;
-    if (esx_f_read(h, hd, 10) == 10 && (!memcmp(hd, "SHL3", 4) || !memcmp(hd, "SHL2", 4))) {
+    if (esx_f_read(h, hd, 10) == 10 && (!memcmp(hd, "SHL4", 4) || !memcmp(hd, "SHL3", 4) || !memcmp(hd, "SHL2", 4))) {
         old = hd[3] == '2';
         st.seq = hd[4] | (hd[5] << 8);
         n = old ? hd[6] : (hd[6] | (hd[7] << 8));
         st.sort = old ? hd[7] : hd[8];
         st.rev = old ? hd[8] : hd[9];
         if (n <= MAX_STATE) {
-            far_map(PG_STATE);
-            ok = esx_f_read(h, FAR_WIN, n * 9) == n * 9;
+            if (hd[3] == '4')
+                ok = far_io(h, PG_STATE, 0, n * REC_SIZE, 0);
+            else { /* the older files have records without a date */
+                uint16_t i;
+                struct rec *r;
+                for (ok = 1, i = 0; ok && i < n; i++) {
+                    r = recs() + i;
+                    memset(r, 0, sizeof *r);
+                    ok = esx_f_read(h, r, 9) == 9;
+                }
+            }
         }
     }
     esx_f_close(h);
@@ -640,7 +655,7 @@ static void state_load(void)
 static void state_save(void)
 {
     uint8_t h;
-    memcpy(st.magic, "SHL3", 4);
+    memcpy(st.magic, "SHL4", 4);
     st.sort = sort_mode;
     st.rev = sort_rev;
     go_home();
@@ -648,8 +663,7 @@ static void state_save(void)
     if (h == 0xff)
         return;
     esx_f_write(h, &st, sizeof st);
-    far_map(PG_STATE);
-    esx_f_write(h, FAR_WIN, st.n * 9);
+    far_io(h, PG_STATE, 0, st.n * REC_SIZE, 1);
     esx_f_close(h);
 }
 
@@ -680,12 +694,23 @@ static struct rec *rec_for(uint32_t key)
     return r;
 }
 
-/* Record a launch: last-launched is a running number, so no clock is needed. */
+/* A FAT date (year - 1980 in bits 15-9, month, day) that could be real: from 1980 + min_y, not an unset clock's. */
+static uint8_t sane_date(uint16_t d, uint8_t min_y)
+{
+    uint8_t m = (d >> 5) & 15;
+    return (d >> 9) >= min_y && (d >> 9) < 120 && m >= 1 && m <= 12 && (d & 31) >= 1;
+}
+
+/* Record a launch: last-launched is a running number (what the sort uses), plus the date if the clock is set. */
 static void note_launch(uint32_t key)
 {
     struct rec *r = rec_for(key);
+    struct dos_tm now;
     r->last = ++st.seq;
     r->count++;
+    r->date = 0;
+    if (!esx_m_getdate(&now) && sane_date(now.date, 40)) /* only if the clock looks set: from 2020 on */
+        r->date = now.date;
     state_save();
 }
 
@@ -1270,6 +1295,7 @@ static uint8_t imp_start(uint16_t e)
             strcat(path, "/");
         }
         strcat(path, imp_ent.file);
+        strcat(path, ".nex");
     } else if (!find_pic(path)) {
         BIT_SET(imp_bad, e);
         return 0;
@@ -1692,9 +1718,21 @@ static char *put_num(char *p, uint16_t n)
     return p;
 }
 
+static char *put_date(char *p, uint16_t d) /* "24 Nov 2026" */
+{
+    static const char mon[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    p = put_num(p, d & 31);
+    *p++ = ' ';
+    memcpy(p, mon + (((d >> 5) & 15) - 1) * 3, 3);
+    p += 3;
+    *p++ = ' ';
+    return put_num(p, 1980 + (d >> 9));
+}
+
 static void draw_bars(void)
 {
     char *dbuf = (char *)bounce, buf[40], *p;
+    struct rec *r;
     tm_target(1);
     tm_clear_rect(0, 0, TM_COLS, 4);
     tm_text(2, 0, "SHELF", T_HILITE, 5);
@@ -1725,8 +1763,28 @@ static void draw_bars(void)
     if (view_count) {
         ent_get(base_cur, view_at(selected), &be);
         dir_long(dirs_cur, be.dir, dbuf);
-        tm_text(2, 2, be.title, T_WHITE, 76);
-        tm_text(2, 3, dbuf[0] ? dbuf : ".", T_BAR, LONG_SHOW);
+        tm_text(2, 2, be.title, T_WHITE, 32);
+        tm_text(2, 3, dbuf[0] ? dbuf : ".", T_BAR, 40);
+        r = find_rec(be.key); /* the date of the last launch is in the history */
+        p = buf;
+        if (!be.count)
+            strcpy(p, "never played");
+        else {
+            strcpy(p, "played ");
+            p = put_num(p + 7, be.count);
+            *p++ = 'x';
+            if (r && sane_date(r->date, 40)) {
+                strcpy(p, ", last ");
+                p = put_date(p + 7, r->date);
+            }
+            *p = 0;
+        }
+        tm_text(44, 2, buf, T_DIM, 34);
+        if (sane_date(be.fdate, 37)) {
+            strcpy(buf, "file ");
+            *put_date(buf + 5, be.fdate) = 0;
+            tm_text(44, 3, buf, T_DIM, 20);
+        }
         if (be.fav)
             tm_text(66, 3, "* favourite", T_HILITE, 11);
     } else
@@ -2002,6 +2060,7 @@ static void launch(void)
         esx_f_chdir(dbuf);
     strcpy(cmd, "run ");
     strcat(cmd, le.file);
+    strcat(cmd, ".nex");
     esx_m_execcmd(cmd); /* does not return on success */
     go_home();
     intrinsic_di();
