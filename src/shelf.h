@@ -3,6 +3,8 @@
 #define SHELF_H
 #include <stdint.h>
 
+#define CELL_W 80 /* a tile, in Layer 2 pixels */
+#define CELL_H 64
 #define LFN_SHOW 30 /* columns of the long name the 32-column screen has room for */
 
 #define K_UP 0x0008u       /* B0 bit 3 */

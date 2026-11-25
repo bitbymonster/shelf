@@ -1492,11 +1492,9 @@ static uint16_t imp_pick(uint16_t first_pos)
  * into the ring before it scrolls into view and is never touched while it is visible. */
 #define GRID_COLS 4
 #define GRID_ROWS 3 /* rows that fit between the bars */
-#define CELL_W 80
-#define CELL_H 64
 #define VIEW_H 192 /* lines between the header and the footer */
 #define GRID_TOP (SCR_TOP + 16) /* screen line where the grid starts */
-#define TILE_CHARS 17 /* text columns inside a tile */
+#define TILE_CHARS 18 /* text columns inside a tile: the panel is 20, a column of padding on the left */
 #define SCROLL_STEP 8 /* pixels per frame */
 
 /* Realtime state. The interrupt (rt_tick, once per frame) owns scroll_px and the frame's position and
@@ -1515,21 +1513,7 @@ static uint8_t frame_ticks, frame_phase;
 extern void isr_start(void);
 extern void isr_stop(void);
 
-/* A favourite wears a small red heart badge in the top right of its picture. The picture is drawn over
- * the badge's place, so this is called after the picture, whichever way it got there. */
-#define BADGE_W 16 /* the heart (8 wide) sits in the middle 12 */
-#define BADGE_H 9
-static void draw_badge(uint16_t i)
-{
-    uint8_t slot = (i / GRID_COLS) & 3;
-    uint16_t x = (i % GRID_COLS) * CELL_W + 4 + ART_W - BADGE_W;
-    uint8_t col = x / 4 + 1; /* the heart's two text cells */
-    tm_clear_rect(col, slot * 8 + 1, 2, 1);
-    if (!(ent_ptr(base_cur, view_at(i))->spare & SP_FAV))
-        return;
-    l2_rect(x + 2, slot * CELL_H + 8, BADGE_W - 4, BADGE_H, C_BG);
-    tm_heart(col, slot * 8 + 1);
-}
+void tile_deco(uint16_t x, uint8_t y, uint8_t pc, uint8_t fav); /* ovl.c: rounded corners, bevel, the heart */
 
 static const uint8_t tints[8] = {0x90, 0x34, 0x2a, 0xb4, 0x6e, 0x92, 0x1b, 0x8d}; /* for tiles without a picture */
 
@@ -1562,13 +1546,14 @@ static void draw_tile(uint16_t i, uint8_t fresh)
         l2_rect(x + 2, y + 2, CELL_W - 4, CELL_H - 4, pc);
         l2_rect(x + 4, y + 4, ART_W, ART_H, tints[h & 7]);
         BIT_CLR(art_done, ei);
-        draw_badge(i);
     } else {
         l2_rect(x + 2, y + 2, CELL_W - 4, 2, pc);          /* the panel round the picture */
         l2_rect(x + 2, y + 4, 2, ART_H, pc);
         l2_rect(x + 4 + ART_W, y + 4, 2, ART_H, pc);
         l2_rect(x + 2, y + 4 + ART_H, CELL_W - 4, CELL_H - 6 - ART_H, pc);
     }
+    far_map(PG_OVL);
+    tile_deco(x, y, pc, (te.spare & SP_FAV) != 0);
     show_name(&te);
     tcol = x / 4 + 1; /* text columns are 4 pixels wide; one column of padding inside the panel */
     trow = slot * 8 + 5;
@@ -1588,7 +1573,7 @@ static void draw_tile(uint16_t i, uint8_t fresh)
     p = te.title + brk;
     while (*p == ' ')
         p++;
-    tm_text(tcol, trow + 1, p, sel ? T_HILITE : T_DIM, TILE_CHARS);
+    tm_text(tcol, trow + 1, p, sel ? T_HILITE : T_WHITE, TILE_CHARS);
 }
 
 static void draw_row(uint16_t r)
@@ -1663,7 +1648,6 @@ static void art_pump(void)
                 esx_f_seek(art_fh, ART_DATA_OFF + (uint32_t)a * ART_BYTES, ESX_SEEK_SET);
                 esx_f_read(art_fh, ART_THUMB, ART_BYTES);
                 l2_blit_rows((i % GRID_COLS) * CELL_W + 4, (r & 3) * CELL_H + 4, ART_W, ART_H, ART_THUMB);
-                draw_badge(i);
                 BIT_SET(art_done, e);
                 return;
             }
@@ -1818,6 +1802,20 @@ static uint8_t scan_key(void)
     return 0;
 }
 
+/* Sound effects: short quiet blips on AY channel A, one step a frame from the interrupt. Each effect is a list of
+ * (tone period, volume) steps ending in period 0; snd_p is the next step to play, 0 = silent. */
+#define FX_MOVE 1
+#define FX_TYPE 6
+#define FX_LAUNCH 11
+static const uint8_t snd_data[] = {0, 110, 6, 110, 3, 0, 160, 5, 160, 2, 0, 200, 8, 150, 8, 110, 7, 80, 6, 60, 4, 60, 2, 0};
+static volatile uint8_t snd_p;
+
+static void ay(uint8_t reg, uint8_t v)
+{
+    z80_outp(0xfffd, reg);
+    z80_outp(0xbffd, v);
+}
+
 static void rt_scroll(void)
 {
     uint16_t px = scroll_px, to = scroll_to, nx, r, last;
@@ -1860,6 +1858,16 @@ void rt_tick(void)
         if (c && ((chq_w + 1) & 7) != chq_r) {
             chq[chq_w] = c;
             chq_w = (chq_w + 1) & 7;
+        }
+    }
+    if (snd_p) {
+        if (snd_data[snd_p]) {
+            ay(0, snd_data[snd_p]);
+            ay(8, snd_data[snd_p + 1]);
+            snd_p += 2;
+        } else {
+            ay(8, 0);
+            snd_p = 0;
         }
     }
     rt_scroll();
@@ -1911,6 +1919,9 @@ static void rt_start(void)
     keys_last = ext_keys();
     keys_new = 0;
     rt_on = 1;
+    ay(7, 0x3e); /* the mixer: tone on channel A only */
+    ay(1, 0);
+    ay(8, 0);
     far_map(PG_CUS); /* the interrupt's vector table overwrites system variables ($5b00-$5c5f): keep them, and put them back */
     memcpy(FAR_WIN + SAVE_SYS, (void *)0x5b00, 0x160);
     isr_start();
@@ -1919,6 +1930,8 @@ static void rt_start(void)
 static void rt_stop(void)
 {
     isr_stop();
+    ay(8, 0);
+    ay(7, 0x3f);
     rt_on = 0;
     far_map(PG_CUS);
     memcpy((void *)0x5b00, FAR_WIN + SAVE_SYS, 0x160);
@@ -1948,6 +1961,7 @@ static void draw_all(void)
 static void move_sel(uint16_t to)
 {
     uint16_t old = selected;
+    snd_p = FX_MOVE;
     selected = to;
     redraw_tile(old);
     redraw_tile(to);
@@ -2055,6 +2069,9 @@ static void launch(void)
 /* ENTER or the joystick's fire button. launch() returns only if it failed. */
 static void launch_selected(void)
 {
+    snd_p = FX_LAUNCH;
+    while (rt_on && snd_p) /* let it finish: the next program may silence the chip */
+        ;
     launch();
     draw_all();
     if (!scanning) {
@@ -2299,12 +2316,15 @@ static void edit_done(uint8_t r)
 
 static void edit_keys(uint16_t k)
 {
+    if (k & 15)
+        snd_p = FX_MOVE;
     far_map(PG_OVL);
     edit_done(dlg_key(k));
 }
 
 static void edit_char(uint8_t c)
 {
+    snd_p = FX_TYPE;
     far_map(PG_OVL);
     edit_done(dlg_char(c));
 }
@@ -2422,6 +2442,7 @@ void main(void)
         }
         if (pressed & K_DELETE && flen) {
             filter[--flen] = 0;
+            snd_p = FX_TYPE;
             refresh_view(0);
         }
         if (pressed & K_BREAK) {
@@ -2449,6 +2470,7 @@ void main(void)
                 launch_selected();
             else if (c > ' ' && c < 127 && flen < FILTER_MAX) {
                 filter[flen++] = c;
+                snd_p = FX_TYPE;
                 filter[flen] = 0;
                 refresh_view(0);
             } else if (c == ' ' && flen && filter[flen - 1] != ' ' && flen < FILTER_MAX) {

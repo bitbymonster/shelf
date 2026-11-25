@@ -216,7 +216,7 @@ static void sprites_init(void)
     pattern_upload(PAT_BLACK, pat);
     ZXN_WRITE_REG(NR_PAL_CTRL, 0x20); /* sprites, first palette */
     ZXN_WRITE_REG(NR_PAL_INDEX, 1);
-    ZXN_WRITE_REG(0x41, 0x0d);         /* 1: the bar colour */
+    ZXN_WRITE_REG(0x41, 0x00);         /* 1: the bar colour: black */
     ZXN_WRITE_REG(0x41, 0xfc);         /* 2: the frame colour, which video_frame_colour() pulses */
     ZXN_WRITE_REG(0x41, 0x00);         /* 3: black */
     far_map(PG_TILES); /* the logo: patterns and colours come from the tile bank */
@@ -321,8 +321,8 @@ static const uint8_t done_regs[] = {
 
 void video_init(void)
 {
-    static const uint8_t tm_ink[5] = {0xff, 0x92, 0xfc, 0x6e, 0xe0}; /* T_WHITE, T_DIM, T_HILITE, T_BAR, T_RED */
-    uint8_t i, pal[80];
+    static const uint8_t tm_ink[4] = {0xff, 0x92, 0xfc, 0x6e}; /* T_WHITE, T_DIM, T_HILITE, T_BAR */
+    uint8_t i, pal[64];
 
     for (i = 0; i < sizeof restore / 2; i++)
         saved[i] = ZXN_READ_REG_VAR(restore[i][0]);
@@ -337,10 +337,9 @@ void video_init(void)
     while (++i);
     ZXN_WRITE_REG(NR_PAL_CTRL, 0x30); /* tilemap, first palette */
     memset(pal, 0, sizeof pal);
-    for (i = 0; i < 5; i++)
+    for (i = 0; i < 4; i++)
         pal[i * 16 + 1] = tm_ink[i]; /* pixel value 1 of palette group i; 0 is transparent */
-    pal[T_RED * 16 + 2] = 0xf6; /* the heart's highlight */
-    pal_set(0, pal, 80);
+    pal_set(0, pal, 64);
 
     build_tiles();
     regs(init_regs + 2, sizeof init_regs / 2 - 1);
@@ -505,25 +504,13 @@ void tm_clear_rect(uint8_t col, uint8_t row, uint8_t w, uint8_t h)
     }
 }
 
-/* The heart (T_RED): two tiles, 8x8 Layer 2 pixels, at col and col+1. */
-void tm_heart(uint8_t col, uint8_t row)
-{
-    uint8_t *p = (uint8_t *)(tm_base + (uint16_t)row * (TM_COLS * 2) + col * 2);
-    p[0] = 127 - 32;
-    p[1] = T_RED << 4;
-    p[2] = '`' - 32;
-    p[3] = T_RED << 4;
-}
-
 void tm_text(uint8_t col, uint8_t row, const char *s, uint8_t group, uint8_t maxlen)
 {
     uint8_t *p = (uint8_t *)(tm_base + (uint16_t)row * (TM_COLS * 2) + col * 2);
     uint8_t c;
     while (maxlen-- && (c = (uint8_t)*s++)) {
-        if (c < 32 || c >= 127)
+        if (c < 32 || c > 127)
             c = '?';
-        if (c == '`')
-            c = '\''; /* its tile is half the heart */
         *p++ = c - 32;
         *p++ = group << 4;
     }

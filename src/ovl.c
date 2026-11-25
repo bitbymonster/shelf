@@ -197,6 +197,42 @@ uint8_t dlg_char(uint8_t c)
 }
 
 
+/* ---- a tile's finish: rounded corners, a bevel (light on the top and left edges, dark on the bottom and right) and, for
+ * a favourite, the heart at the bottom right. Drawn after the panel; (x, y) is the cell's top left, pc the panel colour. ---- */
+static uint8_t shade(uint8_t c, int8_t d) /* RRRGGGBB lighter (d > 0) or darker */
+{
+    int8_t r = (c >> 5) + d, g = ((c >> 2) & 7) + d, b = (c & 3) + (d > 0 ? 1 : -1);
+    r = r < 0 ? 0 : r > 7 ? 7 : r;
+    g = g < 0 ? 0 : g > 7 ? 7 : g;
+    b = b < 0 ? 0 : b > 3 ? 3 : b;
+    return (r << 5) | (g << 2) | b;
+}
+
+static const char heart_art[7][9] = {".##..##.", "#@######", "########", "########", ".######.", "..####..", "...##..."};
+
+void tile_deco(uint16_t x, uint8_t y, uint8_t pc, uint8_t fav)
+{
+    uint8_t lt = shade(pc, 2), dk = shade(pc, -2), i, j;
+    uint16_t x0 = x + 2, x1 = x + CELL_W - 3; /* the panel's first and last columns, and lines (y0, y1) */
+    uint8_t y0 = y + 2, y1 = y + CELL_H - 3;
+    uint8_t *h = (uint8_t *)bounce; /* the heart, column by column */
+    l2_rect(x0 + 2, y0, x1 - x0 - 3, 1, lt);
+    l2_rect(x0, y0 + 2, 1, y1 - y0 - 3, lt);
+    l2_rect(x0 + 2, y1, x1 - x0 - 3, 1, dk);
+    l2_rect(x1, y0 + 2, 1, y1 - y0 - 3, dk);
+    for (i = 0; i < 4; i++) { /* the corners are cut: three pixels each */
+        j = i & 1 ? y1 : y0;
+        l2_rect(i & 2 ? x1 - 1 : x0, j, 2, 1, C_BG);
+        l2_rect(i & 2 ? x1 : x0, i & 1 ? y1 - 1 : y0 + 1, 1, 1, C_BG);
+    }
+    if (!fav)
+        return;
+    for (i = 0; i < 8; i++)
+        for (j = 0; j < 7; j++)
+            h[i * 7 + j] = heart_art[j][i] == '#' ? 0xe0 : heart_art[j][i] == '@' ? 0xf6 : pc;
+    l2_blit_cols(x + 68, y + 55, 8, 7, h);
+}
+
 /* ---- the importer's parts that read and scale a picture (main.c has the rest) ---- */
 static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
 

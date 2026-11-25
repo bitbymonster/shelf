@@ -23,7 +23,6 @@
 #define T_DIM 1
 #define T_HILITE 2
 #define T_BAR 3
-#define T_RED 4 /* the heart (tm_heart) */
 
 void video_init(void);
 void video_done(void); /* put back what video_init changed; call before handing over */
@@ -54,7 +53,5 @@ void tm_clear(void);
  * rows 0-1 are the header, rows 2-3 the footer). */
 void tm_target(uint8_t header);
 void tm_clear_rect(uint8_t col, uint8_t row, uint8_t w, uint8_t h);
-/* The favourite's heart, 8x8 Layer 2 pixels (two cells wide). */
-void tm_heart(uint8_t col, uint8_t row);
 void tm_text(uint8_t col, uint8_t row, const char *s, uint8_t group, uint8_t maxlen);
 #endif

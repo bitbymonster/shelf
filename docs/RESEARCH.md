@@ -632,3 +632,13 @@ so they never showed as games. (The picture pairing pass did not skip them, but 
 - The folder sort's ranks come from a merge sort of the paths (`rank_dirs`): comparing every pair of 1024 folders would be a million
   string compares. `far_map` is a five-byte call to a routine in `isr.asm` (`nextreg`), which saved about 270 bytes of program.
 - The program now ends at $DF5E: 160 bytes are left below the window.
+
+### 27. Tile finish, black bars, sound
+- Tile titles: 18 columns a line (the panel is 20, one of padding), the second line in the same colour as the first.
+- The tile's corners (three pixels cut each) and bevel (light top and left, dark bottom and right: `shade`, +-2 on red and green,
+  +-1 on blue) and the favourite's heart (7x8 pixels at the bottom right, drawn in Layer 2 under the text) are `tile_deco` in the
+  overlay, called at the end of `draw_tile`. The header and footer bars are black (sprite palette entry 1).
+- Sound: AY channel A, tone only, one (period, volume) step a frame from `rt_tick` (`snd_data`); cursor moves, typing and the
+  launch (which waits for it to end) each have a short quiet effect. Silenced and the mixer restored in `rt_stop`.
+  Not checked by ear: JNext's sound was not listened to.
+- The program ends at about $DFA5: under 100 bytes left below the window.
