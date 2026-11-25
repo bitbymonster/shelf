@@ -2020,6 +2020,8 @@ static void rt_start(void)
     keys_last = ext_keys();
     keys_new = 0;
     rt_on = 1;
+    far_map(PG_CUS); /* the interrupt's vector table overwrites system variables ($5b00-$5c5f): keep them, and put them back */
+    memcpy(FAR_WIN + 6144, (void *)0x5b00, 0x160);
     isr_start();
 }
 
@@ -2027,6 +2029,8 @@ static void rt_stop(void)
 {
     isr_stop();
     rt_on = 0;
+    far_map(PG_CUS);
+    memcpy((void *)0x5b00, FAR_WIN + 6144, 0x160);
 }
 
 static void draw_all(void)

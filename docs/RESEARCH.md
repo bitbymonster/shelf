@@ -551,3 +551,17 @@ The footer's second line shows, for the selected game: `played 12x, last 24 Nov 
 bars; the text is a tilemap, so it must keep clear: the header text starts at column 14). `tools/mktiles.py` turns the PNG into data after the tile
 patterns in bank 40 (a colour count and colours for sprite palette entries 4 up, then the three patterns), and
 `sprites_init` uploads them from the window. Changing the logo: replace the PNG (48x16, up to 28 colours) and run the tool. BSS ends at $DEF3.
+
+## 24. Leaving nothing behind at launch (round 18)
+
+Hardware report: Candy Crisis launched from Shelf showed tile and sprite fragments all over its menu: it uses
+the tilemap and sprites without clearing what it does not set, and Shelf's text map (in bank 5 at $6000) and sprite
+state were still there. A launched program cannot be relied on to initialise everything, so `video_done` now
+(about 100 ms at 28 MHz, mostly Layer 2): zeroes every attribute of all 128 sprites (not just "invisible") and the
+7 sprite patterns used, the whole tilemap area ($6000-$7FFF) and its header map, the thumbnail buffer and the importer's tables,
+all of Layer 2, and the Copper program (2 KB); turns off Layer 2, the tilemap and sprites; restores palette control and the
+tilemap's transparent index (NR $4C) next to the registers it already restored. The scratch area $4a20-$51ff is left (launch() still
+reads the folder, command and entry copies from it, and a failed launch needs `home`), and so is the stack at $5e20+.
+- The IM2 vector table overwrote the system variables at $5b00-$5c5f (BANKM at $5b5c and the rest: nexload's return
+  path and the dot commands read them); `rt_start`/`rt_stop` now save and restore that block (page 57, offset 6144).
+- Not restored: the Layer 2 and tilemap palettes (a program sets its own). BSS ends at $DFDC: 36 bytes of room left.

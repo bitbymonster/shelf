@@ -187,10 +187,14 @@ static void pattern_upload(uint8_t n, const uint8_t *p)
 /* Every sprite off: what Shelf leaves behind must not show in whatever runs next (or sits there from before). */
 static void sprites_off(void)
 {
-    uint8_t i = 0;
-    do
-        sprite_hide(i);
-    while (++i < 128);
+    uint8_t i = 0, a;
+    do {
+        ZXN_WRITE_REG(NR_SPR_SLOT, i);
+        for (a = NR_SPR_A0; a <= NR_SPR_A4; a++) { /* every attribute zero, not just "not visible" */
+            z80_outp(0x243b, a);
+            z80_outp(0x253b, 0);
+        }
+    } while (++i < 128);
 }
 
 static void sprites_init(void)
@@ -292,7 +296,7 @@ static void regs(const uint8_t *t, uint8_t n)
 /* What video_init puts back in video_done, with a mask for what is kept of it: Layer 2, the tilemap and the sprites
  * are left off. Read in this order; `saved` has the values. */
 static const uint8_t restore[][2] = {
-    {NR_LINE_OFFSET, 0xff}, {NR_DISPLAY1, 0x7f}, {NR_TM_CTRL, 0x7f}, {NR_TM_MAP, 0xff}, {NR_TM_DEFS, 0xff},
+    {NR_LINE_OFFSET, 0xff}, {NR_TM_TRANSP, 0xff}, {NR_DISPLAY1, 0x7f}, {NR_TM_CTRL, 0x7f}, {NR_TM_MAP, 0xff}, {NR_TM_DEFS, 0xff},
     {NR_L2_CTRL, 0xff}, {NR_L2_BANK, 0xff}, {NR_LAYERS, 0xfc}, {NR_ULA_CTRL, 0xff}, {NR_CPU_SPEED, 0x03}};
 
 static const uint8_t init_regs[] = {
@@ -309,6 +313,7 @@ static const uint8_t init_regs[] = {
 
 static const uint8_t done_regs[] = {
     NR_COPPER_CTRL, 0, /* stop the Copper before anything else */
+    NR_PAL_CTRL, 0,
     NR_L2_YSCROLL, 0, NR_TM_YSCROLL, 0,
     NR_CLIP_CTRL, 0x0b, /* all the clip indices back to the start... */
     NR_CLIP_L2, 0, NR_CLIP_L2, 255, NR_CLIP_L2, 0, NR_CLIP_L2, 191,
@@ -340,11 +345,30 @@ void video_init(void)
     regs(init_regs + 2, sizeof init_regs / 2 - 1);
     tm_clear();
     sprites_init();
-    ZXN_WRITE_REG(NR_ULA_CTRL, saved[8] | 0x80); /* ULA off */
+    ZXN_WRITE_REG(NR_ULA_CTRL, saved[9] | 0x80); /* ULA off */
     ZXN_WRITE_REG(NR_DISPLAY1, 0x80); /* Layer 2 on */
 
     l2_rect(0, 0, SCR_W, 255, C_BG);
     copper_start();
+}
+
+/* Nothing of Shelf's is left for whatever runs next: a program that expects memory or the hardware as it
+ * was (a tilemap that is blank, no stray sprites) would show our leftovers as garbage. It is quick: about 100
+ * ms at 28 MHz. The scratch area $4a20-$51ff stays, because launch() is still using it (and the stack, $5e20+). */
+static void wipe(void)
+{
+    uint16_t i;
+    memset((void *)0x4000, 0, 0xa20);  /* the thumbnail buffer */
+    memset((void *)0x5200, 0, 0x900);  /* the importer's tables, the header tilemap, ULA attributes */
+    memset((void *)0x6000, 0, 0x2000); /* the tilemap and its tile patterns */
+    l2_rect(0, 0, SCR_W, 255, 0);      /* Layer 2 */
+    l2_rect(0, 255, SCR_W, 1, 0);
+    z80_outp(0x303b, 0); /* the sprite patterns we used (0-6) */
+    for (i = 0; i < 7 * 256; i++)
+        z80_outp(0x5b, 0);
+    ZXN_WRITE_REG(NR_COPPER_ADDR, 0); /* the Copper's program */
+    for (i = 0; i < 2048; i++)
+        ZXN_WRITE_REG(NR_COPPER_DATA, 0);
 }
 
 void video_done(void)
@@ -353,6 +377,7 @@ void video_done(void)
     regs(done_regs, 1);
     ZXN_WRITE_MMU0(0xff);
     sprites_off(); /* nothing of Shelf stays on screen: no sprites, no Layer 2, no tilemap */
+    wipe();
     regs(done_regs + 2, sizeof done_regs / 2 - 1);
     for (i = 0; i < sizeof restore / 2; i++) {
         z80_outp(0x243b, restore[i][0]);
