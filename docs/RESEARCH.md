@@ -244,7 +244,7 @@ selection frame and effects).
 - **Shared palette.** The Layer 2 palette is now the identity (entry n = colour RRRGGGBB = n), so a
   thumbnail pixel and a UI colour are the same kind of byte and nothing is reserved. 0xE3 is Layer 2's
   transparent colour, so `mkart.py` turns it into 0xE7.
-- **Size and aspect.** 72x36 (2:1). The tool crops the middle band of the loading screen, 256x128
+- **Size and aspect.** 72x36 (2:1). The tool crops the band from the top (titles sit there) of the loading screen, 256x128
   from 256x192, so the scale is the same both ways (3.56x) with no squashing. 2592 bytes per game,
   stored by column to match Layer 2's 320x256 memory layout: a picture is one read and 72 copies of 36 bytes.
 - **Atlas, built on the PC for now.** `tools/mkart.py` walks a folder, reads NEX loading screens
@@ -294,7 +294,7 @@ selection frame and effects).
 - The comparison puts favourites first, whatever the sort mode or reversal, then applies the sort within
   each block. Filtering still works: favourites that match stay pinned.
 - A full state table never evicts a favourite while a non-favourite is available.
-- Marked with a star badge (small dark square and a tilemap `*`) in the picture's top right, drawn after
+- Marked with a red heart badge (small dark square and a two-tile tilemap heart, `tm_heart`) in the picture's top right, drawn after
   the picture, and "* favourite" in the footer.
 - Tested in JNext: toggle on two games, both pinned in name order; sort change keeps them pinned;
   toggling off returns a game to the normal order with the selection kept.
@@ -602,7 +602,7 @@ To make room the parts of the importer that only read and scale (`imp_open_nex`,
 window). Bank 41 has 3K left, the program 2.8K.
 
 **Choosing a picture file.** A fourth field, "File". `struct cus` gained `pic` (the path, 8.3 names, 46 bytes) and `label`
-(the long name shown, 28): 111 bytes a record, so `shelf.cus` is `SHC2` and holds 64 games (the saved system variables moved to
+(the long name shown, 28): 111 bytes a record, so `shelf.cus` was `SHC2` and held 64 games (now `SHC3`: up to 1024, pages 84-98, hash table in 99) (the saved system variables moved to
 offset 7680 of the page). The entry's `spare` has bit 0x20 when there is a chosen file (`cus_flags` builds it for attach_all and the
 dialog), and `imp_start` uses that path instead of `find_pic`/the NEX (the preview too). The list is made when the field is first
 used (`pic_gather`: four folders at most, records of 80 bytes in page 58, which the overlay cannot read: the window is its
@@ -611,3 +611,14 @@ again and restarts the preview. The box is 144 high now; its top is `scroll_px +
 
 macOS leaves `._name` files on a card; the scan already skipped names that start with a dot (both for games and as game folders),
 so they never showed as games. (The picture pairing pass did not skip them, but a `._` name cannot equal a title.)
+
+### 26. Polish: heart, build label, partial redraws, limits
+- **Heart.** Tile 127 and the backquote tile hold the two halves of an 8x7 heart (made by `tools/mktiles.py`); `tm_heart`
+  draws them in palette group `T_RED`, and `tm_text` shows `` ` `` as `'` and never draws 127.
+- **Build label** `BRANCH.COMMITS[+]` from `tools/version.sh` into `build/version.h`, shown in the header; + = uncommitted changes.
+- **Crop default** is now the top of the picture (`imp_y0` = 0 when the crop is 0). Thumbnails already in `shelf.art` keep
+  their old (middle) crop until the file is deleted or the game is re-cropped.
+- **Dialog drawing.** `dlg_dirty` says which of the four fields to draw; typing redraws the name field only. `l2_box` draws an
+  edged box in one pass (Layer 2 is stored in columns, so a box costs one operation per column: two boxes over each other
+  cost two). The footer is redrawn only when the name changes.
+- **Customisations** hold 1024 games: records in pages 84-98 (73 a page), a 2048-slot hash in page 99; `shelf.cus` is `SHC3`.

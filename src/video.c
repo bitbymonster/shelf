@@ -321,8 +321,8 @@ static const uint8_t done_regs[] = {
 
 void video_init(void)
 {
-    static const uint8_t tm_ink[4] = {0xff, 0x92, 0xfc, 0x6e}; /* T_WHITE, T_DIM, T_HILITE, T_BAR */
-    uint8_t i, pal[64];
+    static const uint8_t tm_ink[5] = {0xff, 0x92, 0xfc, 0x6e, 0xe0}; /* T_WHITE, T_DIM, T_HILITE, T_BAR, T_RED */
+    uint8_t i, pal[80];
 
     for (i = 0; i < sizeof restore / 2; i++)
         saved[i] = ZXN_READ_REG_VAR(restore[i][0]);
@@ -337,9 +337,10 @@ void video_init(void)
     while (++i);
     ZXN_WRITE_REG(NR_PAL_CTRL, 0x30); /* tilemap, first palette */
     memset(pal, 0, sizeof pal);
-    for (i = 0; i < 4; i++)
+    for (i = 0; i < 5; i++)
         pal[i * 16 + 1] = tm_ink[i]; /* pixel value 1 of palette group i; 0 is transparent */
-    pal_set(0, pal, 64);
+    pal[T_RED * 16 + 2] = 0xf6; /* the heart's highlight */
+    pal_set(0, pal, 80);
 
     build_tiles();
     regs(init_regs + 2, sizeof init_regs / 2 - 1);
@@ -393,6 +394,40 @@ void l2_xor(uint16_t x, uint8_t y, uint8_t h)
     while (h--) {
         *(uint8_t *)(((x & 31) << 8) + n) ^= 0xff;
         n++;
+    }
+    ZXN_WRITE_MMU0(0xff);
+}
+
+/* h bytes of a column from line y, wrapping round the 256 lines */
+static void col_fill(uint8_t *col, uint8_t y, uint8_t h, uint8_t c)
+{
+    uint16_t n1 = 256 - y;
+    if (h <= n1)
+        memset(col + y, c, h);
+    else {
+        memset(col + y, c, n1);
+        memset(col, c, h - n1);
+    }
+}
+
+void l2_box(uint16_t x, uint8_t y, uint16_t w, uint8_t h, uint8_t edge, uint8_t fill)
+{
+    uint16_t x1 = x + w, xi;
+    uint8_t page = 0xff, p, *col, last = y + h - 1;
+    for (xi = x; xi < x1; xi++) {
+        p = L2_PAGE0 + (xi >> 5);
+        if (p != page) {
+            ZXN_WRITE_MMU0(p);
+            page = p;
+        }
+        col = (uint8_t *)((xi & 31) << 8);
+        if (xi == x || xi == x1 - 1)
+            col_fill(col, y, h, edge);
+        else { /* top edge, inside, bottom edge: three writes a column instead of two whole boxes */
+            col[y] = edge;
+            col_fill(col, y + 1, h - 2, fill);
+            col[last] = edge;
+        }
     }
     ZXN_WRITE_MMU0(0xff);
 }
@@ -470,13 +505,25 @@ void tm_clear_rect(uint8_t col, uint8_t row, uint8_t w, uint8_t h)
     }
 }
 
+/* The heart (T_RED): two tiles, 8x8 Layer 2 pixels, at col and col+1. */
+void tm_heart(uint8_t col, uint8_t row)
+{
+    uint8_t *p = (uint8_t *)(tm_base + (uint16_t)row * (TM_COLS * 2) + col * 2);
+    p[0] = 127 - 32;
+    p[1] = T_RED << 4;
+    p[2] = '`' - 32;
+    p[3] = T_RED << 4;
+}
+
 void tm_text(uint8_t col, uint8_t row, const char *s, uint8_t group, uint8_t maxlen)
 {
     uint8_t *p = (uint8_t *)(tm_base + (uint16_t)row * (TM_COLS * 2) + col * 2);
     uint8_t c;
     while (maxlen-- && (c = (uint8_t)*s++)) {
-        if (c < 32 || c > 127)
+        if (c < 32 || c >= 127)
             c = '?';
+        if (c == '`')
+            c = '\''; /* its tile is half the heart */
         *p++ = c - 32;
         *p++ = group << 4;
     }

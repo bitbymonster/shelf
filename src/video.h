@@ -23,6 +23,7 @@
 #define T_DIM 1
 #define T_HILITE 2
 #define T_BAR 3
+#define T_RED 4 /* the heart (tm_heart) */
 
 void video_init(void);
 void video_done(void); /* put back what video_init changed; call before handing over */
@@ -44,6 +45,8 @@ void l2_blit_cols(uint16_t x, uint8_t y, uint8_t w, uint8_t h, const uint8_t *sr
 void l2_blit_rows(uint16_t x, uint8_t y, uint8_t w, uint8_t h, const uint8_t *src);
 /* Invert h pixels in column x, from line y on (wrapping round the 256 lines). */
 void l2_xor(uint16_t x, uint8_t y, uint8_t h);
+/* A box with a one pixel edge in one pass (the ring of 256 lines wraps). */
+void l2_box(uint16_t x, uint8_t y, uint16_t w, uint8_t h, uint8_t edge, uint8_t fill);
 void l2_rect(uint16_t x, uint8_t y, uint16_t w, uint8_t h, uint8_t colour);
 
 void tm_clear(void);
@@ -51,5 +54,7 @@ void tm_clear(void);
  * rows 0-1 are the header, rows 2-3 the footer). */
 void tm_target(uint8_t header);
 void tm_clear_rect(uint8_t col, uint8_t row, uint8_t w, uint8_t h);
+/* The favourite's heart, 8x8 Layer 2 pixels (two cells wide). */
+void tm_heart(uint8_t col, uint8_t row);
 void tm_text(uint8_t col, uint8_t row, const char *s, uint8_t group, uint8_t maxlen);
 #endif

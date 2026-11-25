@@ -23,7 +23,9 @@
  *   51      atlas stamps and title hashes
  *   52      atlas hash table
  *   53      sort keys (4K), order and merge scratch (2K each)
- *   57      customisations (shelf.cus): 64 records of 111 bytes, the saved system variables at 7680
+ *   57      the saved system variables (at 7680; rt_start)
+ *   84-98   customisations (shelf.cus): up to 1024 records of 111 bytes, 73 to a page
+ *   99      their hash table (2048 slots)
  *   58      the .bmp files the dialog offers: 100 records of 80 bytes (46 path, 28 shown name)
  *   80, 81  (bank 40) tile patterns, loaded from the NEX file, copied to bank 5 at start-up
  */
@@ -48,6 +50,8 @@
 #define PG_ART_H 52
 #define PG_KEY 53
 #define PG_CUS 57
+#define PG_CUSR 84 /* 84-98: the customisation records, 73 to a page */
+#define PG_CUSH 99 /* their hash table */
 #define PG_PICS 58
 
 /* Always writes the register: an esxDOS call is not trusted to leave MMU7 alone, and an OUT is cheap. */

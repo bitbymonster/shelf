@@ -45,50 +45,67 @@ static void dtext(uint8_t col, uint8_t row, const char *s, uint8_t grp)
     tm_text(col, (dlg_y / 8 + row) & 31, s, grp, 56);
 }
 
+/* The text of a field, padded with spaces to w cells: it draws over what was there, so nothing is cleared first. */
+static void dpad(uint8_t col, uint8_t row, const char *s, uint8_t grp, uint8_t w)
+{
+    char t[40];
+    uint8_t i = 0;
+    while (s[i] && i < w)
+        t[i] = s[i], i++;
+    while (i < w)
+        t[i++] = ' ';
+    t[i] = 0;
+    dtext(col, row, t, grp);
+}
+
+/* Draws the box once (full) and then only the fields in dlg_dirty: typing in the name touches the name's box
+ * and nothing else. */
 void dlg_draw(uint8_t full)
 {
-    uint8_t i, f = edit_field, ry = dlg_y + 44, h1 = -ry;
-    if (full) { /* the box itself is drawn once; after that only what changes */
-        dbox(DLG_X, 0, DLG_W, DLG_H, 0xff);
-        dbox(DLG_X + 1, 1, DLG_W - 2, DLG_H - 2, C_BG);
+    uint8_t i, f = edit_field, d = dlg_dirty, ry = dlg_y + 44, h1 = -ry;
+    if (full) {
+        l2_box(DLG_X, DLG_TOP(0), DLG_W, DLG_H, 0xff, C_BG);
         dbox(DLG_X + 1, 1, DLG_W - 2, 9, 0x92);
         dbox(PV_X - 1, PV_Y - 1, PV_W + 2, PV_H + 2, 0x92); /* the whole picture: the importer draws it (imp_band_done) */
+        for (i = 0; i < 18; i++)
+            tm_clear_rect(DLG_COL, (dlg_y / 8 + i) & 31, DLG_W / 4, 1);
+        dtext(DLG_COL + 2, 0, "EDIT", T_HILITE);
+        dtext(DLG_COL + 12, 0, etitle, T_WHITE);
+        dtext(DLG_COL + 2, 16, "UP/DOWN field   ENTER keep   BREAK undo", T_BAR);
+        d = 15;
     }
-    for (i = 0; i < 18; i++)
-        tm_clear_rect(DLG_COL, (dlg_y / 8 + i) & 31, DLG_W / 4, 1);
-    dtext(DLG_COL + 2, 0, "EDIT", T_HILITE);
-    dtext(DLG_COL + 12, 0, etitle, T_WHITE);
-    dtext(DLG_COL + 2, 3, "Name", f == 0 ? T_HILITE : T_DIM);
-    dtext(DLG_COL + 2, 6, "Picture", f == 1 ? T_HILITE : T_DIM);
-    dtext(DLG_COL + 2, 12, "File", f == 2 ? T_HILITE : T_DIM);
-    dtext(DLG_COL + 2, 14, "Colour", f == 3 ? T_HILITE : T_DIM);
-    dtext(DLG_COL + 2, 16, "UP/DOWN field   ENTER keep   BREAK undo", T_BAR);
-    /* name: a box, the text, and the insertion point */
-    dbox(DLG_X + 45, 22, 126, 11, f == 0 ? 0xff : 0x92);
-    dbox(DLG_X + 46, 23, 124, 9, 0);
-    dtext(DLG_COL + 12, 3, ec.name, T_WHITE);
-    if (f == 0)
-        dbox(DLG_X + 48 + edit_pos * 4, 23, 1, 9, 0xfc);
-    /* picture: the tile's panel with the picture on it, and a diagram of the window on the whole picture */
-    dbox(DLG_X + 45, 41, 78, 42, f == 1 ? 0xff : 0x92);
-    dbox(DLG_X + 46, 42, 76, 40, panel_col[ec.colour][0]);
-    if (edit_art) { /* 36 rows from dialog line 44: in two parts if the ring wraps there */
-        if (h1 >= ART_H || !ry)
-            l2_blit_rows(DLG_X + 48, ry, ART_W, ART_H, ART_THUMB);
-        else {
-            l2_blit_rows(DLG_X + 48, ry, ART_W, h1, ART_THUMB);
-            l2_blit_rows(DLG_X + 48, 0, ART_W, ART_H - h1, ART_THUMB + h1 * ART_W);
+    if (d & 1) { /* name: a box, the text, and the insertion point */
+        dtext(DLG_COL + 2, 3, "Name", f == 0 ? T_HILITE : T_DIM);
+        l2_box(DLG_X + 45, DLG_TOP(22), 126, 11, f == 0 ? 0xff : 0x92, 0);
+        dpad(DLG_COL + 12, 3, ec.name, T_WHITE, 31);
+        if (f == 0)
+            dbox(DLG_X + 48 + edit_pos * 4, 23, 1, 9, 0xfc);
+    }
+    if (d & 2) { /* picture: the tile's panel with the picture on it (the whole picture is the importer's) */
+        dtext(DLG_COL + 2, 6, "Picture", f == 1 ? T_HILITE : T_DIM);
+        l2_box(DLG_X + 45, DLG_TOP(41), 78, 42, f == 1 ? 0xff : 0x92, panel_col[ec.colour][0]);
+        if (edit_art) { /* 36 rows from dialog line 44: in two parts if the ring wraps there */
+            if (h1 >= ART_H || !ry)
+                l2_blit_rows(DLG_X + 48, ry, ART_W, ART_H, ART_THUMB);
+            else {
+                l2_blit_rows(DLG_X + 48, ry, ART_W, h1, ART_THUMB);
+                l2_blit_rows(DLG_X + 48, 0, ART_W, ART_H - h1, ART_THUMB + h1 * ART_W);
+            }
         }
     }
-    /* file: the picture chosen by hand, or "automatic" (LEFT/RIGHT go through the .bmp files nearby) */
-    dbox(DLG_X + 45, 94, 126, 11, f == 2 ? 0xff : 0x92);
-    dbox(DLG_X + 46, 95, 124, 9, 0);
-    dtext(DLG_COL + 12, 12, ec.pic[0] ? ec.label : pic_none ? "(no .bmp found)" : "(automatic)", ec.pic[0] ? T_WHITE : T_DIM);
-    /* colour: the eight panels, the chosen one outlined */
-    for (i = 0; i < 8; i++) {
-        dbox(DLG_X + 45 + i * 20, 109, 18, 12, i == ec.colour ? (f == 3 ? 0xff : 0xfc) : C_BG);
-        dbox(DLG_X + 47 + i * 20, 111, 14, 8, panel_col[i][0]);
+    if (d & 4) { /* file: the picture chosen by hand, or "automatic" (LEFT/RIGHT go through the .bmp files nearby) */
+        dtext(DLG_COL + 2, 12, "File", f == 2 ? T_HILITE : T_DIM);
+        l2_box(DLG_X + 45, DLG_TOP(94), 126, 11, f == 2 ? 0xff : 0x92, 0);
+        dpad(DLG_COL + 12, 12, ec.pic[0] ? ec.label : pic_none ? "(no .bmp found)" : "(automatic)", ec.pic[0] ? T_WHITE : T_DIM, 31);
     }
+    if (d & 8) { /* colour: the eight panels, the chosen one outlined */
+        dtext(DLG_COL + 2, 14, "Colour", f == 3 ? T_HILITE : T_DIM);
+        for (i = 0; i < 8; i++) {
+            dbox(DLG_X + 45 + i * 20, 109, 18, 12, i == ec.colour ? (f == 3 ? 0xff : 0xfc) : C_BG);
+            dbox(DLG_X + 47 + i * 20, 111, 14, 8, panel_col[i][0]);
+        }
+    }
+    dlg_dirty = 0;
 }
 
 /* The window the thumbnail is cut from, outlined on the preview by inverting pixels: drawing it again erases it. */
@@ -105,7 +122,7 @@ static void xor_rect(uint8_t cr)
 
 void dlg_rect(void)
 {
-    uint8_t cr = ec.crop ? ec.crop : 9;
+    uint8_t cr = ec.crop ? ec.crop : 1;
     if (pv_rect)
         xor_rect(rect_cr);
     xor_rect(cr);
@@ -116,7 +133,7 @@ void dlg_rect(void)
 /* A key press (K_ bits) in the dialog: 0 nothing, 1 something changed, 2 keep, 3 undo. */
 uint8_t dlg_key(uint16_t k)
 {
-    uint8_t cr = ec.crop ? ec.crop : 9, n = strlen(ec.name), f = edit_field;
+    uint8_t cr = ec.crop ? ec.crop : 1, n = strlen(ec.name), f = edit_field, o = f;
     edit_cropped = pic_dir = 0;
     if (k & (K_EDIT | K_FIRE))
         return 2;
@@ -126,33 +143,39 @@ uint8_t dlg_key(uint16_t k)
         f = f ? f - 1 : 3;
     if (k & K_DOWN)
         f = f == 3 ? 0 : f + 1;
+    if (f != o) /* the focus moves: the field it leaves and the one it reaches are drawn again */
+        dlg_dirty |= (1 << o) | (1 << f);
     edit_field = f;
-    if (k & K_RIGHT) {
+    if (k & K_DELETE) { /* the character before the insertion point */
+        if (f == 0 && edit_pos) {
+            edit_pos--;
+            memmove(ec.name + edit_pos, ec.name + edit_pos + 1, n - edit_pos);
+            dlg_dirty |= 1;
+        }
+    } else if (k & K_RIGHT) {
         if (f == 0 && edit_pos < n)
-            edit_pos++;
+            edit_pos++, dlg_dirty |= 1;
         else if (f == 1 && cr < 17)
             ec.crop = cr + 1, edit_cropped = 1;
         else if (f == 2)
             pic_dir = 1;
         else if (f == 3)
-            ec.colour = (ec.colour + 1) & 7;
+            ec.colour = (ec.colour + 1) & 7, dlg_dirty |= 10;
     }
-    if (k & K_LEFT) {
+    if (!(k & K_DELETE) && (k & K_LEFT)) {
         if (f == 0 && edit_pos)
-            edit_pos--;
+            edit_pos--, dlg_dirty |= 1;
         else if (f == 1 && cr > 1)
             ec.crop = cr - 1, edit_cropped = 1;
         else if (f == 2)
             pic_dir = 255;
         else if (f == 3)
-            ec.colour = (ec.colour - 1) & 7;
+            ec.colour = (ec.colour - 1) & 7, dlg_dirty |= 10;
     }
+    if (pic_dir)
+        dlg_dirty |= 4;
     if (edit_cropped && pv_rect)
         dlg_rect();
-    if (k & K_DELETE && f == 0 && edit_pos) {
-        memmove(ec.name + edit_pos - 1, ec.name + edit_pos, n - edit_pos + 1);
-        edit_pos--;
-    }
     return pic_dir ? 4 : k != 0;
 }
 
@@ -164,7 +187,10 @@ uint8_t dlg_char(uint8_t c)
         return 2;
     if (n >= LFN_SHOW || (c != ' ' && !isalnum(c)))
         return 0;
+    if (edit_field)
+        dlg_dirty |= 1 | (1 << edit_field);
     edit_field = 0;
+    dlg_dirty |= 1;
     memmove(ec.name + edit_pos + 1, ec.name + edit_pos, n - edit_pos + 1);
     ec.name[edit_pos++] = c;
     return 1;

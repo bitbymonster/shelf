@@ -25,7 +25,7 @@ Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `
 | DELETE | remove the last filter character |
 | BREAK | clear the filter, or with none rescan the folders |
 | joystick | directions move, fire launches |
-| EXTEND | toggle the selected game as a favourite: favourites are pinned to the top (star badge), then the sort order applies |
+| EXTEND | toggle the selected game as a favourite: favourites are pinned to the top (red heart badge), then the sort order applies |
 | TRUE VIDEO | next sort order: name, last played, most played, folder, recently added (by the file's date) |
 | INV VIDEO | reverse the sort order |
 | EDIT | the edit screen for the selected game (below) |
@@ -45,7 +45,7 @@ The selected tile has a sliding, pulsing frame made of sprites. GRAPH is still f
   Useful for a screenshot that is not named like the game. It is imported at once, and the preview shows the new picture.
 - **Colour**: LEFT/RIGHT choose the tile's panel colour (eight).
 
-ENTER, EDIT or joystick fire keep the changes, BREAK puts everything back. They are saved in `shelf.cus` (up to 64 games); the
+ENTER, EDIT or joystick fire keep the changes, BREAK puts everything back. They are saved in `shelf.cus` (up to 1024 games); the
 file name on the card is never touched, and sorting and filtering still use it.
 
 A file name in CamelCase is shown with spaces ("ManicMiner.nex" is "Manic Miner"); a picture called `ManicMiner.bmp` still matches.
@@ -67,7 +67,7 @@ A game's picture is the first of these that exists:
 
 1. **A `.bmp` beside the game.** Put `Game Name.bmp` next to `Game Name.nex` (same long name). Shelf imports
    it the first time it sees it, in the background, and again if the file changes. Any size up to 2048 pixels
-   square, 8-, 24- or 32-bit uncompressed BMP; the middle 2:1 band is cropped and scaled to 72x36. A BMP that is
+   square, 8-, 24- or 32-bit uncompressed BMP; a 2:1 band from the top is cropped and scaled to 72x36. A BMP that is
    already 72x36 is quickest. The header says "importing art..." while it works.
 2. **A `.bmp` in an `art` folder**: `art/Game Name.bmp` inside the game's own folder, or one `art` folder at the
    top (beside `shelf.nex`) for every game.

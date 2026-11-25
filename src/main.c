@@ -23,6 +23,7 @@
 #include "far.h"
 #include "video.h"
 #include "shelf.h"
+#include "version.h"
 
 #define MAX_ENTRIES 1024
 #define MAX_DIRS 255
@@ -699,9 +700,10 @@ static void note_launch(uint32_t key)
  * shelf.cus: what the edit screen sets per game, kept under the game's key (as the history is): a panel
  * colour, which window of the picture to take (crop) and a display name. Up to MAX_CUS games, in their own
  * page. attach_all copies colour, crop and "has a name" into each entry's `spare`. */
-#define MAX_CUS 64
-#define SAVE_SYS 7680 /* in the same page: the system variables the interrupt table overwrites (rt_start) */
-static uint8_t cus_n;
+#define MAX_CUS 1024
+#define CUS_PER_PG 73 /* records of 111 bytes in a page (8103 of 8192 bytes) */
+#define SAVE_SYS 7680 /* in page PG_CUS: the system variables the interrupt table overwrites (rt_start) */
+static uint16_t cus_n;
 
 /* what attach_all and the dialog put in an entry's `spare` */
 static uint16_t cus_flags(const struct cus *c)
@@ -709,31 +711,80 @@ static uint16_t cus_flags(const struct cus *c)
     return c->colour | (c->name[0] ? 0x10 : 0) | (c->pic[0] ? 0x20 : 0) | ((uint16_t)c->crop << 8);
 }
 
-static struct cus *cus_at(uint8_t i)
+static struct cus *cus_at(uint16_t i)
 {
-    far_map(PG_CUS);
-    return (struct cus *)FAR_WIN + i;
+    far_map((uint8_t)(PG_CUSR + i / CUS_PER_PG));
+    return (struct cus *)(FAR_WIN + (i % CUS_PER_PG) * sizeof(struct cus));
+}
+
+/* The records are found by a hash table of 2048 slots (record number + 1, 0 = empty) in a page of its own. */
+static void cus_hash_add(uint16_t i, uint32_t key)
+{
+    uint16_t *t, h = (uint16_t)key & 2047;
+    far_map(PG_CUSH);
+    t = (uint16_t *)FAR_WIN;
+    while (t[h])
+        h = (h + 1) & 2047;
+    t[h] = i + 1;
+}
+
+static void cus_hash_build(void)
+{
+    uint16_t i;
+    far_map(PG_CUSH);
+    memset(FAR_WIN, 0, 4096);
+    for (i = 0; i < cus_n; i++)
+        cus_hash_add(i, cus_at(i)->key);
 }
 
 static struct cus *cus_find(uint32_t key) /* in the window: use at once */
 {
-    uint8_t i;
-    struct cus *c = cus_at(0);
-    for (i = 0; i < cus_n; i++, c++)
+    uint16_t h = (uint16_t)key & 2047, v;
+    struct cus *c;
+    if (!cus_n)
+        return 0;
+    for (;;) {
+        far_map(PG_CUSH);
+        v = ((uint16_t *)FAR_WIN)[h];
+        if (!v)
+            return 0;
+        c = cus_at(v - 1);
         if (c->key == key)
             return c;
-    return 0;
+        h = (h + 1) & 2047;
+    }
+}
+
+/* shelf.cus: "SHC3", u16 count, the records. (SHC2, from before: u8 count.) */
+static uint8_t cus_io(uint8_t h, uint8_t write)
+{
+    uint16_t i, n;
+    for (i = 0; i < cus_n; i += n) {
+        n = cus_n - i < CUS_PER_PG ? cus_n - i : CUS_PER_PG;
+        if (!far_io(h, (uint8_t)(PG_CUSR + i / CUS_PER_PG), 0, n * sizeof(struct cus), write))
+            return 0;
+    }
+    return 1;
 }
 
 static void cus_load(void)
 {
-    uint8_t h = esx_f_open("shelf.cus", ESX_MODE_R | ESX_MODE_OPEN_EXIST), hd[5];
+    uint8_t h = esx_f_open("shelf.cus", ESX_MODE_R | ESX_MODE_OPEN_EXIST), hd[6];
+    uint16_t n = 0;
     cus_n = 0;
     if (h == 0xff)
         return;
-    if (esx_f_read(h, hd, 5) == 5 && !memcmp(hd, "SHC2", 4) && hd[4] <= MAX_CUS &&
-        far_io(h, PG_CUS, 0, hd[4] * sizeof(struct cus), 0))
-        cus_n = hd[4];
+    if (esx_f_read(h, hd, 5) == 5 && !memcmp(hd, "SHC2", 4))
+        n = hd[4];
+    else if (!memcmp(hd, "SHC3", 4) && esx_f_read(h, hd + 5, 1) == 1)
+        n = hd[4] | (hd[5] << 8);
+    if (n && n <= MAX_CUS) {
+        cus_n = n;
+        if (cus_io(h, 0))
+            cus_hash_build();
+        else
+            cus_n = 0;
+    }
     esx_f_close(h);
 }
 
@@ -744,9 +795,9 @@ static void cus_save(void)
     h = esx_f_open("shelf.cus", ESX_MODE_W | ESX_MODE_OPEN_CREAT_TRUNC);
     if (h == 0xff)
         return;
-    esx_f_write(h, "SHC2", 4);
-    esx_f_write(h, &cus_n, 1);
-    far_io(h, PG_CUS, 0, cus_n * sizeof(struct cus), 1);
+    esx_f_write(h, "SHC3", 4);
+    esx_f_write(h, &cus_n, 2);
+    cus_io(h, 1);
     esx_f_close(h);
 }
 
@@ -1120,7 +1171,7 @@ static uint16_t selected_entry(void)
 }
 
 /* ---- importing .bmp pictures ----
- * Reads an uncompressed 8-, 24- or 32-bit BMP of any size up to 2048 square, crops the middle 2:1 band,
+ * Reads an uncompressed 8-, 24- or 32-bit BMP of any size up to 2048 square, crops a 2:1 band from the top,
  * box-filters it to 72x36 and dithers it to RRRGGGBB (the same as tools/mkart.py). It is done a few
  * source rows at a time, so the caller can carry on with other things between steps: nothing here
  * waits for the card for more than one small read or write. Each finished output row goes straight
@@ -1249,7 +1300,7 @@ static uint8_t imp_start(uint16_t e, uint8_t pv)
     imp_ow = pv ? PV_W : ART_W;
     imp_oh = pv ? PV_H : ART_H;
     imp_ch = imp_w / 2 < imp_h ? imp_w / 2 : imp_h; /* the middle band, 2:1 like the thumbnail */
-    imp_y0 = imp_ent.spare >> 8 ? (imp_h - imp_ch) * ((imp_ent.spare >> 8) - 1) / 16 : (imp_h - imp_ch) / 2; /* the window: the middle, or as set in the edit screen */
+    imp_y0 = imp_ent.spare >> 8 ? (imp_h - imp_ch) * ((imp_ent.spare >> 8) - 1) / 16 : 0; /* the window: the top (titles sit there), or as set in the edit screen */
     if (pv) { /* the whole picture; the band's share of it is what the dialog outlines */
         pv_rh = (uint8_t)(imp_ch * (uint32_t)PV_H / imp_h);
         imp_ch = imp_h;
@@ -1397,20 +1448,20 @@ static uint8_t frame_ticks, frame_phase;
 extern void isr_start(void);
 extern void isr_stop(void);
 
-/* A favourite wears a small star badge in the top right of its picture. The picture is drawn over
+/* A favourite wears a small red heart badge in the top right of its picture. The picture is drawn over
  * the badge's place, so this is called after the picture, whichever way it got there. */
-#define BADGE_W 12
-#define BADGE_H 10
+#define BADGE_W 16 /* the heart (8 wide) sits in the middle 12 */
+#define BADGE_H 9
 static void draw_badge(uint16_t i)
 {
     uint8_t slot = (i / GRID_COLS) & 3;
     uint16_t x = (i % GRID_COLS) * CELL_W + 4 + ART_W - BADGE_W;
-    uint8_t col = x / 4 + 1; /* text cell inside the badge */
+    uint8_t col = x / 4 + 1; /* the heart's two text cells */
     tm_clear_rect(col, slot * 8 + 1, 2, 1);
     if (!ent_ptr(base_cur, view_at(i))->fav)
         return;
-    l2_rect(x, slot * CELL_H + 8, BADGE_W, BADGE_H, C_BG);
-    tm_text(col, slot * 8 + 1, "*", T_HILITE, 1);
+    l2_rect(x + 2, slot * CELL_H + 8, BADGE_W - 4, BADGE_H, C_BG);
+    tm_heart(col, slot * 8 + 1);
 }
 
 static const uint8_t tints[8] = {0x90, 0x34, 0x2a, 0xb4, 0x6e, 0x92, 0x1b, 0x8d}; /* for tiles without a picture */
@@ -1597,6 +1648,7 @@ static void draw_bars(void)
         strcat(buf, " (reversed)");
     tm_text(14, 0, buf, T_BAR, 36);
     tm_text(52, 0, "TRUE/INV: sort  EXTEND: fav", T_DIM, 27);
+    tm_text(38, 0, BUILD_LABEL, T_DIM, 13); /* which build this is */
     /* second line: the filter being typed, and how many it leaves */
     strcpy(buf, "find: ");
     strcat(buf, filter);
@@ -1965,6 +2017,8 @@ void dlg_draw(uint8_t full);
 uint8_t dlg_key(uint16_t k);
 uint8_t dlg_char(uint8_t c);
 
+uint8_t dlg_dirty; /* which of the dialog's fields to draw again (ovl.c): bit 0 name, 1 picture, 2 file, 3 colour */
+
 static void ovl_draw(uint8_t full)
 {
     far_map(PG_OVL);
@@ -2055,12 +2109,15 @@ static void edit_sync(void)
     if (!c) {
         if (cus_n >= MAX_CUS)
             return;
-        c = cus_at(cus_n++);
+        c = cus_at(cus_n);
+        *c = ec;
+        cus_hash_add(cus_n++, ec.key);
         edit_made = 1;
-    }
-    *c = ec;
+    } else
+        *c = ec;
     ent_ptr(base_cur, edit_e)->spare = cus_flags(&ec);
-    draw_bars(); /* (the footer shows the name) */
+    if (edit_full || (dlg_dirty & 1))
+        draw_bars(); /* (the footer shows the name) */
     ovl_draw(edit_full);
     edit_full = 0;
 }
@@ -2081,8 +2138,10 @@ static uint8_t edit_load(void)
 
 static void edit_pump(void)
 {
-    if (edit_load())
+    if (edit_load()) {
+        dlg_dirty |= 2; /* a new picture on the tile */
         ovl_draw(0);
+    }
     if (pv_state == 2 && !pv_rect) { /* the preview is complete: outline the window on it */
         far_map(PG_OVL);
         dlg_rect();
@@ -2127,8 +2186,10 @@ static void edit_end(uint8_t keep)
     if (!keep) {
         ec = edit_old;
         edit_sync();
-        if (edit_made && cus_n) /* it was new: drop it again */
+        if (edit_made && cus_n) { /* it was new: drop it again */
             cus_n--;
+            cus_hash_build();
+        }
         if (redo) {
             BIT_SET(imp_redo, edit_e);
             imp_idle = 0;
@@ -2264,6 +2325,8 @@ void main(void)
             }
         }
         pressed = take_keys(); /* keys that went down since last time */
+        if (pressed & K_DELETE) /* DELETE also reads as the left cursor: it is a delete, not a move */
+            pressed &= ~K_LEFT;
         if (edit_on) { /* the edit screen has the keys */
             edit_keys(pressed);
             pressed = 0;

@@ -20,6 +20,19 @@ for i in range(96):
             lo = 1 if b & (0x40 >> (pair * 2)) else 0
             row.append((hi << 4) | lo)
     out.append('        defb    ' + ','.join('$%02x' % v for v in row))
+# The favourite's heart: 8x7 Layer 2 pixels, which are 16 wide in the tilemap, so two tiles side by side:
+# the left half in the tile for DEL (127), the right in the one for the backquote (tm_heart in video.c puts them
+# together; tm_text never draws either). '#' is pixel value 1 of its palette group (red), '@' value 2 (a highlight).
+HEART = ['........', '.##..##.', '#@######', '########', '########', '.######.', '..####..', '...##...']
+def half(lo):
+    rows = []
+    for r in HEART:
+        for ch in r[lo:lo + 4]:
+            v = {'.': 0, '#': 1, '@': 2}[ch]
+            rows.append((v << 4) | v)
+    return 'defb    ' + ','.join('$%02x' % v for v in rows)
+out[3 + 95] = '        ' + half(0)
+out[3 + 64] = '        ' + half(4)
 # The logo, after the tiles (offset 3072): a colour count, the colours (RRRGGGBB, for sprite palette
 # entries 4 up), padded to 32 bytes, then the three patterns of 256 bytes, left to right, row by row.
 from PIL import Image

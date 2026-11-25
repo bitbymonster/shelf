@@ -23,7 +23,7 @@
 struct cus {
     uint32_t key;
     uint8_t colour; /* 0-7, an index into panel_col */
-    uint8_t crop;   /* 0 = the middle; 1-17 = the window's place, from the top of the picture to the bottom */
+    uint8_t crop;   /* 0 = the top; 1-17 = the window's place, from the top of the picture to the bottom */
     char name[LFN_SHOW + 1];
     char pic[46];   /* a picture chosen by hand: its path (8.3 names), "" = find one */
     char label[28]; /* ...and its name as shown */
@@ -57,6 +57,7 @@ struct cus {
 #define PV_Y 39
 
 extern const uint8_t panel_col[8][2]; /* a panel's colour, and when selected */
+extern uint8_t dlg_dirty; /* the fields of the dialog to draw again: 1 name, 2 picture, 4 file, 8 colour */
 extern uint8_t edit_field, edit_pos, edit_art, edit_cropped, dlg_y; /* the dialog's state (main.c) */
 
 extern uint8_t pic_dir, pic_none; /* the file field: which way it was moved; no pictures found */
