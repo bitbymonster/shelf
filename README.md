@@ -32,7 +32,7 @@ Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `
 | EDIT | the edit screen for the selected game (below) |
 | ENTER | launch (records last-launched and launch count in `shelf.dat` first) |
 
-The selected tile has a sliding, pulsing frame made of sprites. GRAPH is still free (grouping).
+The selected tile has a sliding, pulsing frame made of sprites. GRAPH shows the next group.
 
 **Edit dialog** (EDIT): a box in the middle of the screen with a list of things to change; UP/DOWN move through it.
 
