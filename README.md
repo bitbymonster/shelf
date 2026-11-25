@@ -52,7 +52,7 @@ A file name in CamelCase is shown with spaces ("ManicMiner.nex" is "Manic Miner"
 
 ## Library size
 
-Up to 1024 games in up to 255 folders (four levels deep). The library lives in banked memory pages, not in the
+Up to 1024 games in up to 1024 folders (four levels deep). The library lives in banked memory pages, not in the
 program's 32 KB (docs/RESEARCH.md §16). `tools/mkbig.py test/big 1000` makes a fake 1000-game library to try it
 with (`test/big.jds`).
 

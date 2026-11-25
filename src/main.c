@@ -26,7 +26,7 @@
 #include "version.h"
 
 #define MAX_ENTRIES 1024
-#define MAX_DIRS 255
+#define MAX_DIRS 1024
 #define MAX_DEPTH 4
 #define SHORT_PATH_MAX 32 /* a directory's path made of 8.3 names, "A/B~1/C" */
 #define NONE16 0xffffu
@@ -80,12 +80,11 @@ static uint16_t hash16(const char *s)
  * Entries are 64-byte records in the entry pages (far.h), 128 to a page. Two tables exist: `cur`, what
  * is on screen (loaded from the cache at start-up), and `nxt`, the rescan being built a directory at a
  * time. When the rescan differs it simply becomes `cur`: only the page numbers swap. The fields
- * from `fav` to `art` belong to the running program (history, atlas record) and are filled in by
+ * from `last` to `art` (and `spare`) belong to the running program (history, atlas record) and are filled in by
  * attach_all(); the others come from the scan and are what is saved in the cache and compared. */
 struct entry {
     char title[LFN_SHOW + 1];       /*  0 long name, for display (".nex" removed) */
-    uint8_t dir;                    /* 31 index into the folder table */
-    uint8_t fav;                    /* 32 1 = favourite */
+    uint16_t dir;                   /* 31 index into the folder table */
     uint16_t last, count;           /* 33 launch history */
     uint16_t art;                   /* 37 atlas record, NONE16 = none */
     uint16_t rank;                  /* 39 place in the alphabetical order of titles (rank_all); saved in the cache */
@@ -94,15 +93,17 @@ struct entry {
     uint32_t key;                   /* 54 hash of "folder/FILE.NEX" (the history is kept under it) */
     uint16_t h16;                   /* 58 hash16 of the title */
     uint16_t fdate;                 /* 60 the NEX file's own date (FAT format) */
-    uint16_t spare;                 /* 62 customisation (run time, from shelf.cus): colour 0-7 | 0x10 = has its own name | crop << 8 */
+    uint16_t spare;                 /* 62 run time, from shelf.cus and the history: colour 0-7 | 0x10 own name | 0x20 chosen picture | crop << 8 | SP_FAV */
 };
 struct skey { /* the first part of an entry: what sorting looks at */
     char title[LFN_SHOW + 1];
-    uint8_t dir, fav;
+    uint16_t dir;
     uint16_t last, count, art, rank;
 };
-#define DYN_OFF 32 /* fav, last, count, art: 7 bytes of run-time state */
-#define DYN_LEN 7
+#define DYN_OFF 33 /* last, count, art: 6 bytes of run-time state (and spare, below) */
+#define DYN_LEN 6
+#define SP_FAV 0x8000u /* in spare: a favourite */
+#define SP_CROP(sp) (((sp) >> 8) & 0x7f)
 typedef char assert_entry_size[sizeof(struct entry) == 64 ? 1 : -1];
 typedef char assert_skey_size[sizeof(struct skey) == 41 ? 1 : -1];
 
@@ -112,7 +113,6 @@ typedef char assert_skey_size[sizeof(struct skey) == 41 ? 1 : -1];
 #define imp_ent (*(struct entry *)0x4bb0)  /* 64: the game being imported (a copy: the scan cannot change it) */
 #define te (*(struct entry *)0x4bf0)       /* 64: draw_tile, scan_same */
 #define be (*(struct entry *)0x4c30)       /* 64: draw_bars, scan_same */
-#define dir_rank ((uint8_t *)0x4cf0)       /* 255: alphabetical place of each of cur's folders */
 #define art_done ((uint8_t *)0x4df0)       /* 128: bit set: its thumbnail is on screen in the ring */
 #define sbuf ((char *)0x4f00)              /* 32: a file name's stem (find_sidecar, pair_one), a title (attach_all, imp_finish) */
 #define tbuf ((char *)0x4f20)              /* 32: cmp_title */
@@ -127,20 +127,21 @@ typedef char assert_skey_size[sizeof(struct skey) == 41 ? 1 : -1];
 #define imp_redo ((uint8_t *)0x5220)       /* 128: bit set: import this picture again (its crop or file changed) */
 #define imp_bad ((uint8_t *)0x4e70)        /* 128: bit set: a picture that could not be imported; not tried again this run */
 
-/* The folders found, in two pages per set (cur and nxt, as with the entries): the 8.3 path of each, 32
- * bytes apiece ([0] is "."), with their count after them; and the long names, for display: a table of
- * offsets (u16 each, 0 = none kept) into a pool of long paths like "Games/Ultima V". */
-#define DIR_COUNT 8160 /* offset of the count in the path page: MAX_DIRS * SHORT_PATH_MAX */
-#define POOL_TEXT 512  /* the pool's own header: bytes used (u16), then an offset per folder */
-#define POOL_MAX 8192
+/* The folders found, in two sets of eight pages (cur and nxt, as with the entries): four of 8.3 paths, 32 bytes
+ * apiece ([0] is "."), 256 to a page; and four for the long names, shown in the footer. The first of those has
+ * a header (bytes used, u16; the count of folders, u16) and a table of offsets (u16 each, 0 = none kept) into the
+ * text after it, long paths like "Games/Ultima V"; a path never straddles a page. */
+#define POOL_TEXT (4 + MAX_DIRS * 2)
+#define POOL_PGS 4
+#define POOL_MAX (POOL_PGS * 8192u)
 #define LONG_SHOW 60 /* columns of a long path kept: what the footer has room for */
-#define DPG(s) ((s) ? PG_DIRS_B : PG_DIRS)
-#define PPG(s) ((s) ? PG_POOL_B : PG_POOL)
+static const uint8_t dpgs[2][8] = {{84, 85, 86, 87, 88, 89, 90, 91}, {92, 93, 94, 95, 75, 76, 77, 78}};
 
 static uint8_t base_cur = PG_ENT_A, base_nxt = PG_ENT_B;
 static uint8_t dirs_cur = 0, dirs_nxt = 1; /* which set of folder pages */
 static uint16_t cur_count, nxt_count;
-static uint8_t scan_pos, scanning;
+static uint16_t scan_pos;
+static uint8_t scanning;
 
 static struct entry *ent_ptr(uint8_t base, uint16_t i) /* in the window: use at once */
 {
@@ -153,46 +154,50 @@ static void ent_get(uint8_t base, uint16_t i, struct entry *dst)
     memcpy(dst, ent_ptr(base, i), sizeof *dst);
 }
 
-static uint8_t *dpage(uint8_t s)
+static uint8_t *dpg(uint8_t s, uint8_t k) /* page k of folder set s */
 {
-    far_map(DPG(s));
+    far_map(dpgs[s][k]);
     return FAR_WIN;
 }
 
-static uint8_t *ppage(uint8_t s)
+#define ppage(s) dpg(s, 4) /* the long names' first page: header and offsets */
+
+static uint16_t dcount(uint8_t s)
 {
-    far_map(PPG(s));
-    return FAR_WIN;
+    return ((uint16_t *)(ppage(s) + 2))[0];
 }
 
-static uint8_t dcount(uint8_t s)
+static void set_dcount(uint8_t s, uint16_t n)
 {
-    return dpage(s)[DIR_COUNT];
+    ((uint16_t *)(ppage(s) + 2))[0] = n;
 }
 
 static void dirset_init(uint8_t s)
 {
-    uint8_t *p = dpage(s);
-    memset(p, 0, DIR_COUNT + 1);
+    uint8_t *p = dpg(s, 0);
     strcpy((char *)p, ".");
-    p[DIR_COUNT] = 1;
     p = ppage(s);
     memset(p, 0, POOL_TEXT);
     *(uint16_t *)p = POOL_TEXT;
+    ((uint16_t *)p)[1] = 1;
 }
 
-static void dir_path(uint8_t s, uint8_t d, char *out)
+static char *dir_at(uint8_t s, uint16_t d) /* folder d's short path, in the window */
 {
-    strcpy(out, (char *)dpage(s) + ((uint16_t)d << 5));
+    return (char *)dpg(s, d >> 8) + ((d & 255) << 5);
+}
+
+static void dir_path(uint8_t s, uint16_t d, char *out)
+{
+    strcpy(out, dir_at(s, d));
 }
 
 /* The folder as the Browser shows it (long names), or its short path if none was kept. `out` holds LONG_SHOW + 1. */
-static void dir_long(uint8_t s, uint8_t d, char *out)
+static void dir_long(uint8_t s, uint16_t d, char *out)
 {
-    uint8_t *p = ppage(s);
-    uint16_t o = ((uint16_t *)(p + 2))[d];
+    uint16_t o = ((uint16_t *)(ppage(s) + 4))[d];
     if (o)
-        strcpy(out, (char *)p + o);
+        strcpy(out, (char *)dpg(s, 4 + (o >> 13)) + (o & 8191));
     else
         dir_path(s, d, out);
 }
@@ -226,14 +231,16 @@ static uint32_t entry_key(const char *dir, const char *file)
 }
 
 /* ---- scanning ---- */
-static uint8_t root_art, art_last; /* the top art folder (scanned last), and whether it is now its turn */
-static void scan_long(uint8_t n, const char *lfn); /* below */
+static uint16_t root_art; /* the top art folder (scanned last) */
+static uint8_t art_last; /* whether it is now its turn */
+static void scan_long(uint16_t n, const char *lfn); /* below */
 static void add_dir(const char *parent, const char *name, uint8_t depth, const char *lfn)
 {
-    uint8_t *pg = dpage(dirs_nxt), n = pg[DIR_COUNT];
-    char *p = (char *)pg + ((uint16_t)n << 5);
+    uint16_t n = dcount(dirs_nxt);
+    char *p;
     if (n >= MAX_DIRS || depth > MAX_DEPTH)
         return;
+    p = dir_at(dirs_nxt, n);
     if (parent[0] == '.' && !parent[1])
         p[0] = 0;
     else {
@@ -245,7 +252,7 @@ static void add_dir(const char *parent, const char *name, uint8_t depth, const c
     if (strlen(p) + strlen(name) >= SHORT_PATH_MAX)
         return;
     strcat(p, name);
-    pg[DIR_COUNT] = n + 1;
+    set_dcount(dirs_nxt, n + 1);
     if (parent[0] == '.' && !parent[1] && !strcasecmp(name, "ART"))
         root_art = n; /* the art folder at the top: scanned last, once every game is known */
     scan_long(n, lfn);
@@ -266,7 +273,7 @@ static void camel_in(char *d, const char *s, uint8_t n)
     camel(d, s, n);
 }
 
-static void add_entry(uint8_t d, const char *dpath, const char *lfn, const char *sfn)
+static void add_entry(uint16_t d, const char *dpath, const char *lfn, const char *sfn)
 {
     size_t n = strlen(lfn) - 4;
     memset(&ne, 0, sizeof ne);
@@ -285,7 +292,7 @@ static void add_entry(uint8_t d, const char *dpath, const char *lfn, const char 
  * name. The folder is read a second time for them, since readdir order is arbitrary and a picture may
  * be listed before its game; a hash of the name keeps the search cheap. */
 #define ART_FLAG 0x8000u /* in an entry's sdate: its picture is in an art folder, not beside it (years past 2087 do not occur) */
-static uint8_t pair_dir = 0xff; /* only entries of this folder; 0xff = any */
+static uint16_t pair_dir = NONE16; /* only entries of this folder; NONE16 = any */
 static uint16_t pair_flag;
 static void pair_one(uint16_t first)
 {
@@ -301,7 +308,7 @@ static void pair_one(uint16_t first)
     hs = hash16(stem);
     for (j = first; j < nxt_count; j++) {
         e = ent_ptr(base_nxt, j);
-        if (e->h16 == hs && !e->stime && !e->sdate && (pair_dir == 0xff || e->dir == pair_dir) && !strcasecmp(e->title, stem)) {
+        if (e->h16 == hs && !e->stime && !e->sdate && (pair_dir == NONE16 || e->dir == pair_dir) && !strcasecmp(e->title, stem)) {
             e->stime = tp[0] | (tp[1] << 8);
             e->sdate = (tp[2] | (tp[3] << 8)) | pair_flag;
             break;
@@ -324,7 +331,7 @@ static void scan_abort(void)
 }
 
 /* Keep folder n's long path: its parent's (the folder being scanned), a slash, its own long name. */
-static void scan_long(uint8_t n, const char *lfn)
+static void scan_long(uint16_t n, const char *lfn)
 {
     char *lb = (char *)bounce;
     uint8_t *p;
@@ -339,9 +346,12 @@ static void scan_long(uint8_t n, const char *lfn)
     lb[l++] = 0;
     p = ppage(dirs_nxt);
     used = *(uint16_t *)p;
-    if (used + l <= POOL_MAX) {
-        memcpy(p + used, lb, l);
-        ((uint16_t *)(p + 2))[n] = used;
+    if ((used & 8191) + l > 8192) /* the next page */
+        used = (used + 8191) & ~8191;
+    if ((uint32_t)used + l <= POOL_MAX) {
+        memcpy(dpg(dirs_nxt, 4 + (used >> 13)) + (used & 8191), lb, l);
+        p = ppage(dirs_nxt);
+        ((uint16_t *)(p + 4))[n] = used;
         *(uint16_t *)p = used + l;
     }
 }
@@ -384,7 +394,7 @@ static void scan_step(void)
         scan_first = nxt_count;
         scan_bmps = 0;
         scan_phase = 0;
-        pair_dir = 0xff;
+        pair_dir = NONE16;
         pair_flag = 0;
         q = strrchr(scan_path, '/');
         if (!strcasecmp(q ? q + 1 : scan_path, "ART")) { /* an art folder: its pictures go to the games of its parent */
@@ -393,8 +403,8 @@ static void scan_step(void)
             pair_flag = ART_FLAG;
             if (q) { /* ...in that folder only; the top one pairs with every game */
                 char *t = (char *)bounce;
-                uint8_t d;
-                for (d = 0; d < dcount(dirs_nxt); d++) {
+                uint16_t d, nd = dcount(dirs_nxt);
+                for (d = 0; d < nd; d++) {
                     dir_path(dirs_nxt, d, t);
                     if (strlen(t) == (size_t)(q - scan_path) && !strncmp(t, scan_path, q - scan_path))
                         pair_dir = d;
@@ -441,11 +451,11 @@ static void scan_step(void)
  * means rescan. Only written when it changed. */
 #define IDX_NAME "shelf.idx"
 struct idx_head {
-    char magic[4];  /* "SHX6" */
+    char magic[4];  /* "SHX7" */
     uint16_t esize; /* sizeof(struct entry): a rebuilt Shelf with a new layout ignores an old file */
     uint16_t count;
     uint16_t pool;  /* bytes of the long-name pool in use */
-    uint8_t ndirs;
+    uint16_t ndirs;
 };
 
 static void go_home(void)
@@ -469,15 +479,32 @@ static uint8_t far_io(uint8_t h, uint8_t pg, uint16_t off, uint16_t len, uint8_t
     return 1;
 }
 
-/* The first `count` entries of cur. */
-static uint8_t ent_io(uint8_t h, uint16_t count, uint8_t write)
+/* `count` records of `size` bytes, `per` to a page, in consecutive pages from `base`, to or from the file. */
+static uint8_t blk_io(uint8_t h, uint8_t base, uint16_t count, uint16_t per, uint8_t size, uint8_t write)
 {
     uint16_t i, n;
-    for (i = 0; i < count; i += n) {
-        n = 128 - (i & 127);
-        if (n > count - i)
-            n = count - i;
-        if (!far_io(h, (uint8_t)(base_cur + (i >> 7)), (i & 127) << 6, n << 6, write))
+    for (i = 0; i < count; i += n, base++) {
+        n = count - i < per ? count - i : per;
+        if (!far_io(h, base, 0, n * size, write))
+            return 0;
+    }
+    return 1;
+}
+#define ent_io(h, count, write) blk_io(h, base_cur, count, 128, 64, write)
+
+/* A folder set's paths (32 bytes each) and its pool (`pool` bytes of it), page by page. */
+static uint8_t dirs_io(uint8_t h, uint8_t s, uint16_t nd, uint16_t pool, uint8_t write)
+{
+    uint8_t k;
+    uint16_t n;
+    for (k = 0; k < 4 && nd; k++, nd -= n) {
+        n = nd > 256 ? 256 : nd;
+        if (!far_io(h, dpgs[s][k], 0, n << 5, write))
+            return 0;
+    }
+    for (k = 0; k < POOL_PGS && pool; k++, pool -= n) {
+        n = pool > 8192 ? 8192 : pool;
+        if (!far_io(h, dpgs[s][4 + k], 0, n, write))
             return 0;
     }
     return 1;
@@ -491,11 +518,10 @@ static void idx_load(void)
     dirset_init(dirs_cur);
     if (h == 0xff)
         return;
-    if (esx_f_read(h, &hd, sizeof hd) == sizeof hd && !memcmp(hd.magic, "SHX6", 4) && hd.esize == sizeof(struct entry) &&
-        hd.count <= MAX_ENTRIES && hd.ndirs && hd.pool >= POOL_TEXT && hd.pool <= POOL_MAX) {
-        ok = far_io(h, DPG(dirs_cur), 0, (uint16_t)hd.ndirs << 5, 0) && far_io(h, PPG(dirs_cur), 0, hd.pool, 0) &&
-             ent_io(h, hd.count, 0);
-        dpage(dirs_cur)[DIR_COUNT] = hd.ndirs;
+    if (esx_f_read(h, &hd, sizeof hd) == sizeof hd && !memcmp(hd.magic, "SHX7", 4) && hd.esize == sizeof(struct entry) &&
+        hd.count <= MAX_ENTRIES && hd.ndirs && hd.ndirs <= MAX_DIRS && hd.pool >= POOL_TEXT) {
+        ok = dirs_io(h, dirs_cur, hd.ndirs, hd.pool, 0) && ent_io(h, hd.count, 0);
+        set_dcount(dirs_cur, hd.ndirs);
     }
     esx_f_close(h);
     if (ok)
@@ -512,14 +538,13 @@ static void idx_save(void)
     h = esx_f_open(IDX_NAME, ESX_MODE_W | ESX_MODE_OPEN_CREAT_TRUNC);
     if (h == 0xff)
         return;
-    memcpy(hd.magic, "SHX6", 4);
+    memcpy(hd.magic, "SHX7", 4);
     hd.esize = sizeof(struct entry);
     hd.count = cur_count;
     hd.ndirs = dcount(dirs_cur);
     hd.pool = *(uint16_t *)ppage(dirs_cur);
     esx_f_write(h, &hd, sizeof hd);
-    far_io(h, DPG(dirs_cur), 0, (uint16_t)hd.ndirs << 5, 1);
-    far_io(h, PPG(dirs_cur), 0, hd.pool, 1);
+    dirs_io(h, dirs_cur, hd.ndirs, hd.pool, 1);
     ent_io(h, cur_count, 1);
     esx_f_close(h);
 }
@@ -545,7 +570,7 @@ static uint8_t still_there(const struct entry *e)
  * written just before a launch, which is when it changes. Keyed by the game's hash (entry_key), which
  * keeps a record to 9 bytes. The records are in their own page; the header is here.
  * Files: "SHL3" (below) and the older "SHL2" (the same header with a one-byte count, 64 records at most). */
-#define MAX_STATE 512
+#define MAX_STATE 1024
 struct rec {
     uint32_t key;
     uint16_t last; /* launch sequence number; 0 = never */
@@ -566,19 +591,21 @@ enum { SORT_NAME, SORT_RECENT, SORT_PLAYED, SORT_FOLDER, SORT_ADDED, SORT_N };
 static const char *const sort_names[SORT_N] = {"name", "last played", "most played", "folder", "recently added"};
 static uint8_t sort_mode, sort_rev;
 
-static struct rec *recs(void)
+#define REC_PER_PG 512 /* 5632 bytes of a page: the records are in two pages */
+static struct rec *recp(uint16_t i) /* record i, in the window */
 {
-    far_map(PG_STATE);
-    return (struct rec *)FAR_WIN;
+    far_map(PG_STATE + (i >> 9));
+    return (struct rec *)FAR_WIN + (i & (REC_PER_PG - 1));
 }
 
-/* A hash table over the records (slot -> record number, 0xffff = empty), in the same page after them: a
- * lookup is one probe instead of a scan, which matters when attach_all asks once per game. */
-#define ST_HASH 5632
-#define ST_SLOTS 1024
+/* A hash table over the records (slot -> record number, 0xffff = empty), in a page of its own: a lookup is a
+ * few probes instead of a scan, which matters when attach_all asks once per game. */
+#define ST_SLOTS 2048
 static void rec_hash_add(uint16_t i, uint32_t key)
 {
-    uint16_t *t = (uint16_t *)(FAR_WIN + ST_HASH), h = (uint16_t)key & (ST_SLOTS - 1);
+    uint16_t *t, h = (uint16_t)key & (ST_SLOTS - 1);
+    far_map(PG_STATEH);
+    t = (uint16_t *)FAR_WIN;
     while (t[h] != NONE16)
         h = (h + 1) & (ST_SLOTS - 1);
     t[h] = i;
@@ -586,24 +613,30 @@ static void rec_hash_add(uint16_t i, uint32_t key)
 
 static void rec_hash_build(void)
 {
-    struct rec *r = recs();
     uint16_t i;
-    memset(FAR_WIN + ST_HASH, 0xff, ST_SLOTS * 2);
+    far_map(PG_STATEH);
+    memset(FAR_WIN, 0xff, ST_SLOTS * 2);
     for (i = 0; i < st.n; i++)
-        rec_hash_add(i, r[i].key);
+        rec_hash_add(i, recp(i)->key);
 }
 
 static struct rec *find_rec(uint32_t key) /* in the window: use at once */
 {
-    struct rec *r = recs();
-    uint16_t *t = (uint16_t *)(FAR_WIN + ST_HASH), h = (uint16_t)key & (ST_SLOTS - 1), i;
-    while ((i = t[h]) != NONE16) {
-        if (r[i].key == key)
-            return r + i;
+    uint16_t h = (uint16_t)key & (ST_SLOTS - 1), i;
+    struct rec *r;
+    for (;;) {
+        far_map(PG_STATEH);
+        i = ((uint16_t *)FAR_WIN)[h];
+        if (i == NONE16)
+            return 0;
+        r = recp(i);
+        if (r->key == key)
+            return r;
         h = (h + 1) & (ST_SLOTS - 1);
     }
-    return 0;
 }
+
+#define rec_io(h, n, write) blk_io(h, PG_STATE, n, REC_PER_PG, REC_SIZE, write)
 
 static void state_load(void)
 {
@@ -619,7 +652,7 @@ static void state_load(void)
         st.sort = hd[8];
         st.rev = hd[9];
         if (n <= MAX_STATE)
-            ok = far_io(h, PG_STATE, 0, n * REC_SIZE, 0);
+            ok = rec_io(h, n, 0);
     }
     esx_f_close(h);
     if (!ok) {
@@ -645,7 +678,7 @@ static void state_save(void)
     if (h == 0xff)
         return;
     esx_f_write(h, &st, sizeof st);
-    far_io(h, PG_STATE, 0, st.n * REC_SIZE, 1);
+    rec_io(h, st.n, 1);
     esx_f_close(h);
 }
 
@@ -653,27 +686,31 @@ static void state_save(void)
  * goes, but never a favourite. */
 static struct rec *rec_for(uint32_t key)
 {
-    struct rec *r = find_rec(key), *t;
-    uint16_t i;
+    struct rec *r = find_rec(key);
+    uint16_t i, v = NONE16, best = 0;
+    uint8_t added = 0;
     if (r)
         return r;
-    t = recs();
     if (st.n < MAX_STATE) {
-        r = &t[st.n];
-        rec_hash_add(st.n++, key);
+        v = st.n++;
+        added = 1;
     } else {
-        r = 0;
-        for (i = 0; i < st.n; i++)
-            if (!t[i].fav && (!r || t[i].last < r->last))
-                r = &t[i];
-        if (!r)
-            r = &t[0]; /* all favourites: the table is full of them, so lose the first */
+        for (i = 0; i < st.n; i++) {
+            r = recp(i);
+            if (!r->fav && (v == NONE16 || r->last < best))
+                v = i, best = r->last;
+        }
+        if (v == NONE16)
+            v = 0; /* all favourites: the table is full of them, so lose the first */
     }
+    r = recp(v);
     memset(r, 0, sizeof *r);
     r->key = key;
-    if (st.n >= MAX_STATE && !find_rec(key)) /* a record was replaced: its old key is still in the table */
-        rec_hash_build();
-    return r;
+    if (added)
+        rec_hash_add(v, key);
+    else
+        rec_hash_build(); /* a record was replaced: its old key is still in the table */
+    return recp(v);
 }
 
 /* A FAT date (year - 1980 in bits 15-9, month, day) that could be real: from 1980 + min_y, not an unset clock's. */
@@ -756,16 +793,7 @@ static struct cus *cus_find(uint32_t key) /* in the window: use at once */
 }
 
 /* shelf.cus: "SHC3", u16 count, the records. (SHC2, from before: u8 count.) */
-static uint8_t cus_io(uint8_t h, uint8_t write)
-{
-    uint16_t i, n;
-    for (i = 0; i < cus_n; i += n) {
-        n = cus_n - i < CUS_PER_PG ? cus_n - i : CUS_PER_PG;
-        if (!far_io(h, (uint8_t)(PG_CUSR + i / CUS_PER_PG), 0, n * sizeof(struct cus), write))
-            return 0;
-    }
-    return 1;
-}
+#define cus_io(h, write) blk_io(h, PG_CUSR, cus_n, CUS_PER_PG, sizeof(struct cus), write)
 
 static void cus_load(void)
 {
@@ -970,6 +998,53 @@ static uint8_t matches(const char *title)
     return 1;
 }
 
+/* The alphabetical place of each folder (for the "folder" sort): a merge sort of the folders' numbers by path, in the
+ * view's page after the view itself; rank_dirs fills the ranks, dir_rank_of reads one. */
+#define DR_RANK 2048
+#define DR_ORD 4096
+#define DR_TMP 6144
+static uint16_t dir_rank_of(uint16_t d)
+{
+    far_map(PG_IDX);
+    return ((uint16_t *)(FAR_WIN + DR_RANK))[d];
+}
+
+static void rank_dirs(void)
+{
+    uint16_t n = dcount(dirs_cur), w, lo, mid, hi, a, b, k, x, y, *ord, *tmp;
+    char *pa = sbuf, *pb = tbuf;
+    far_map(PG_IDX);
+    ord = (uint16_t *)(FAR_WIN + DR_ORD);
+    tmp = (uint16_t *)(FAR_WIN + DR_TMP);
+    for (x = 0; x < n; x++)
+        ord[x] = x;
+    for (w = 1; w < n; w <<= 1) {
+        for (lo = 0; lo < n; lo += w << 1) {
+            mid = lo + w < n ? lo + w : n;
+            hi = lo + (w << 1) < n ? lo + (w << 1) : n;
+            a = lo;
+            b = mid;
+            k = lo;
+            while (a < mid && b < hi) {
+                far_map(PG_IDX);
+                x = ord[a];
+                y = ord[b];
+                dir_path(dirs_cur, y, pb);
+                dir_path(dirs_cur, x, pa);
+                far_map(PG_IDX);
+                tmp[k++] = strcasecmp(pb, pa) < 0 ? ord[b++] : ord[a++]; /* a tie keeps the lower number first */
+            }
+            while (a < mid)
+                tmp[k++] = ord[a++];
+            while (b < hi)
+                tmp[k++] = ord[b++];
+        }
+        memcpy(ord, tmp, n * 2);
+    }
+    for (x = 0; x < n; x++)
+        ((uint16_t *)(FAR_WIN + DR_RANK))[ord[x]] = x;
+}
+
 static uint8_t by_title; /* sorting alphabetically by title (rank_all) rather than by key */
 
 /* Alphabetical, for rank_all (the only place titles are compared to sort). */
@@ -994,6 +1069,8 @@ static void build_keys(void)
     struct entry *e;
     for (i = 0; i < cur_count; i++) {
         e = ent_ptr(base_cur, i);
+        rk = e->rank; /* (the folder sort maps another page: take these first) */
+        hi = e->spare & SP_FAV ? 0 : 0x8000;
         switch (sort_mode) {
         case SORT_RECENT:
             prim = 0x7fff - (e->last > 0x7fff ? 0x7fff : e->last);
@@ -1002,7 +1079,7 @@ static void build_keys(void)
             prim = 0x7fff - (e->count > 0x7fff ? 0x7fff : e->count);
             break;
         case SORT_FOLDER:
-            prim = dir_rank[e->dir];
+            prim = dir_rank_of(e->dir);
             break;
         case SORT_ADDED: /* by the file's own date; an unset or implausible one counts as oldest */
             prim = 0x7fff;
@@ -1015,8 +1092,6 @@ static void build_keys(void)
         default:
             prim = 0;
         }
-        rk = e->rank;
-        hi = e->fav ? 0 : 0x8000;
         if (sort_rev) {
             prim = 0x7fff - prim;
             if (sort_mode == SORT_NAME)
@@ -1092,22 +1167,13 @@ static void rank_all(void)
 static void attach_all(void)
 {
     char *title = sbuf;
-    const char *dp = (const char *)dpage(dirs_cur);
-    uint8_t nd = dp[DIR_COUNT];
     struct rec *r;
     uint32_t key;
     uint16_t i, a, h16, last, count, sp;
-    uint8_t fav, b, c;
+    uint8_t fav;
     struct entry *e;
     struct cus *cu;
-    for (b = 0; b < nd; b++) {
-        dir_rank[b] = 0;
-        for (c = 0; c < nd; c++) {
-            int d = strcasecmp(dp + ((uint16_t)c << 5), dp + ((uint16_t)b << 5));
-            if (d < 0 || (!d && c < b))
-                dir_rank[b]++;
-        }
-    }
+    rank_dirs();
     memset(art_done, 0, MAX_ENTRIES / 8);
     memset(imp_bad, 0, MAX_ENTRIES / 8);
     memset(imp_redo, 0, MAX_ENTRIES / 8);
@@ -1126,10 +1192,9 @@ static void attach_all(void)
         if (cus_n && (cu = cus_find(key)) != 0)
             sp = cus_flags(cu);
         e = ent_ptr(base_cur, i);
-        e->spare = sp;
+        e->spare = sp | (fav ? SP_FAV : 0);
         e->last = last;
         e->count = count;
-        e->fav = fav;
         e->art = a;
     }
 }
@@ -1234,7 +1299,9 @@ static uint8_t find_pic(char *out)
 {
     static char sfn[13];
     char *c = (char *)bounce;
-    uint8_t d = imp_ent.dir, art = (imp_ent.sdate & ART_FLAG) != 0, k, f;
+    uint16_t d = imp_ent.dir;
+    uint8_t art = (imp_ent.sdate & ART_FLAG) != 0, k;
+    uint16_t f;
     for (k = art; k <= art * 2; k++) { /* 0: beside; 1: the game's own art folder; 2: the top one */
         f = k == 2 ? 0 : d;
         if (k == 1 && !d)
@@ -1300,7 +1367,7 @@ static uint8_t imp_start(uint16_t e, uint8_t pv)
     imp_ow = pv ? PV_W : ART_W;
     imp_oh = pv ? PV_H : ART_H;
     imp_ch = imp_w / 2 < imp_h ? imp_w / 2 : imp_h; /* the middle band, 2:1 like the thumbnail */
-    imp_y0 = imp_ent.spare >> 8 ? (imp_h - imp_ch) * ((imp_ent.spare >> 8) - 1) / 16 : 0; /* the window: the top (titles sit there), or as set in the edit screen */
+    imp_y0 = SP_CROP(imp_ent.spare) ? (imp_h - imp_ch) * (SP_CROP(imp_ent.spare) - 1) / 16 : 0; /* the window: the top (titles sit there), or as set in the edit screen */
     if (pv) { /* the whole picture; the band's share of it is what the dialog outlines */
         pv_rh = (uint8_t)(imp_ch * (uint32_t)PV_H / imp_h);
         imp_ch = imp_h;
@@ -1458,7 +1525,7 @@ static void draw_badge(uint16_t i)
     uint16_t x = (i % GRID_COLS) * CELL_W + 4 + ART_W - BADGE_W;
     uint8_t col = x / 4 + 1; /* the heart's two text cells */
     tm_clear_rect(col, slot * 8 + 1, 2, 1);
-    if (!ent_ptr(base_cur, view_at(i))->fav)
+    if (!(ent_ptr(base_cur, view_at(i))->spare & SP_FAV))
         return;
     l2_rect(x + 2, slot * CELL_H + 8, BADGE_W - 4, BADGE_H, C_BG);
     tm_heart(col, slot * 8 + 1);
@@ -1892,14 +1959,14 @@ static void move_sel(uint16_t to)
 /* Is the rescan (nxt) the same as what is shown (cur)? Only what the scan itself fills in is compared. */
 static uint8_t scan_same(void)
 {
-    uint16_t i, o, n;
-    uint8_t nd = dcount(dirs_cur);
+    uint16_t i, o;
+    uint16_t nd = dcount(dirs_cur);
     if (cur_count != nxt_count || nd != dcount(dirs_nxt))
         return 0;
-    for (o = 0; o < (uint16_t)nd << 5; o += n) { /* the folders' paths (the long names follow from them) */
-        n = ((uint16_t)nd << 5) - o > 128 ? 128 : ((uint16_t)nd << 5) - o;
-        memcpy(bounce, dpage(dirs_cur) + o, n);
-        if (memcmp(bounce, dpage(dirs_nxt) + o, n))
+    for (o = 0; o < nd; o++) { /* the folders' paths (the long names follow from them) */
+        dir_path(dirs_cur, o, bounce);
+        dir_path(dirs_nxt, o, (char *)bounce + 32);
+        if (strcmp(bounce, (char *)bounce + 32))
             return 0;
     }
     for (i = 0; i < cur_count; i++) {
@@ -2004,7 +2071,8 @@ static void launch_selected(void)
  * diagram shows where the window is). Colour: LEFT/RIGHT choose the tile's panel. ENTER, EDIT or fire keep the
  * changes (saved to shelf.cus), BREAK puts everything back. The box is drawn over the grid's rows, which
  * come back from draw_all when it closes. */
-static uint8_t edit_on, edit_made, edit_full, edit_dir, pic_ready, pic_n, pic_sel;
+static uint16_t edit_dir;
+static uint8_t edit_on, edit_made, edit_full, pic_ready, pic_n, pic_sel;
 uint8_t pic_dir, pic_none;
 uint8_t edit_field, edit_pos, edit_art, edit_cropped, dlg_y;
 static uint16_t edit_e; /* the entry being edited */
@@ -2106,6 +2174,7 @@ static void pic_pick(void)
 static void edit_sync(void)
 {
     struct cus *c = cus_find(ec.key);
+    struct entry *e;
     if (!c) {
         if (cus_n >= MAX_CUS)
             return;
@@ -2115,7 +2184,8 @@ static void edit_sync(void)
         edit_made = 1;
     } else
         *c = ec;
-    ent_ptr(base_cur, edit_e)->spare = cus_flags(&ec);
+    e = ent_ptr(base_cur, edit_e);
+    e->spare = (e->spare & SP_FAV) | cus_flags(&ec);
     if (edit_full || (dlg_dirty & 1))
         draw_bars(); /* (the footer shows the name) */
     ovl_draw(edit_full);
@@ -2244,14 +2314,10 @@ static void edit_char(uint8_t c)
 static void toggle_favourite(void)
 {
     uint16_t e = selected_entry();
-    struct rec *r;
-    uint8_t fav;
     if (e == NONE16)
         return;
-    r = rec_for(ent_ptr(base_cur, e)->key);
-    r->fav ^= 1;
-    fav = r->fav;
-    ent_ptr(base_cur, e)->fav = fav;
+    rec_for(ent_ptr(base_cur, e)->key)->fav ^= 1;
+    ent_ptr(base_cur, e)->spare ^= SP_FAV;
     state_save();
     rebuild_view(e, 1);
     draw_all();

@@ -622,3 +622,13 @@ so they never showed as games. (The picture pairing pass did not skip them, but 
   edged box in one pass (Layer 2 is stored in columns, so a box costs one operation per column: two boxes over each other
   cost two). The footer is redrawn only when the name changes.
 - **Customisations** hold 1024 games: records in pages 84-98 (73 a page), a 2048-slot hash in page 99; `shelf.cus` is `SHC3`.
+- **Limits, now (all 1024 or more unless noted):** games 1024; folders 1024 (the entry's folder index is 16 bits, `fav` moved to
+  bit 15 of `spare`, `SP_FAV`); history 1024 records (two pages, a hash page; the least recently launched non-favourite goes when
+  full); customisations 1024; atlas pictures 1024. Fixed and smaller: folder depth 4 and 31 characters of 8.3 path
+  (`SHORT_PATH_MAX`), names 30, filter 24, 100 `.bmp` files offered in the dialog, long folder names 32K in all.
+- **Memory:** nothing is above page 95, so it runs on a 1 MB Next (the NEX header's RAM requirement is 768K, which is 0).
+  Pages used: entries 16, folders 16, view 1, history 3, atlas 6, sort keys 1, system variables 1, picture list 1,
+  customisations 16, tiles 2, overlay 2 = 65 pages (520 KB) plus the program's banks (48 KB).
+- The folder sort's ranks come from a merge sort of the paths (`rank_dirs`): comparing every pair of 1024 folders would be a million
+  string compares. `far_map` is a five-byte call to a routine in `isr.asm` (`nextreg`), which saved about 270 bytes of program.
+- The program now ends at $DF5E: 160 bytes are left below the window.

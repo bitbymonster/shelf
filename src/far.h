@@ -15,19 +15,23 @@
  *
  *   28-35   entry table, set A      128 entries of 64 bytes per page
  *   36-43   entry table, set B      the table "cur" shows is one of these, the rescan "nxt" the other
- *   44, 54  folders: 8.3 paths     set A, set B: 255 paths of 32 bytes, then the count
- *   55, 56  folders: long names     set A, set B: offsets, then a pool of long paths
- *   45      view                    the filtered, sorted list (2K)
- *   46      launch history          records of 9 bytes, then a 1024-slot hash table over them (at 5120)
+ *   84-91   folders, set A          4 pages of 8.3 paths (256 of 32 bytes), then 4 of long names (offsets, then text)
+ *   92-95, 75-78  folders, set B    the same: the order is the table dpgs in main.c
+ *   46      view                    the filtered, sorted list (2K), then the folders' alphabetical ranks (2K), scratch (4K)
+ *   44, 45  launch history          records of 11 bytes, 512 to a page (1024 games)
+ *   54      launch history hash     2048 slots
  *   47-50   atlas titles            256 per page, 32 bytes each
  *   51      atlas stamps and title hashes
  *   52      atlas hash table
  *   53      sort keys (4K), order and merge scratch (2K each)
  *   57      the saved system variables (at 7680; rt_start)
- *   84-98   customisations (shelf.cus): up to 1024 records of 111 bytes, 73 to a page
- *   99      their hash table (2048 slots)
  *   58      the .bmp files the dialog offers: 100 records of 80 bytes (46 path, 28 shown name)
+ *   59-73   customisations (shelf.cus): up to 1024 records of 111 bytes, 73 to a page
+ *   74      their hash table (2048 slots)
  *   80, 81  (bank 40) tile patterns, loaded from the NEX file, copied to bank 5 at start-up
+ *   82, 83  (bank 41) the overlay (src/ovl.c)
+ *
+ * Nothing is above page 95: a 1 MB Next has 768K for programs, pages 0-95 (the NEX header says so: RAM required = 0).
  */
 #ifndef FAR_H
 #define FAR_H
@@ -39,23 +43,20 @@
 
 #define PG_ENT_A 28
 #define PG_ENT_B 36
-#define PG_DIRS 44
-#define PG_DIRS_B 54
-#define PG_POOL 55
-#define PG_POOL_B 56
-#define PG_IDX 45
-#define PG_STATE 46
+#define PG_IDX 46
+#define PG_STATE 44 /* 44, 45 */
 #define PG_ART_T 47
 #define PG_ART_S 51
 #define PG_ART_H 52
 #define PG_KEY 53
+#define PG_STATEH 54
 #define PG_CUS 57
-#define PG_CUSR 84 /* 84-98: the customisation records, 73 to a page */
-#define PG_CUSH 99 /* their hash table */
+#define PG_CUSR 59 /* 59-73: the customisation records, 73 to a page */
+#define PG_CUSH 74 /* their hash table */
 #define PG_PICS 58
 
 /* Always writes the register: an esxDOS call is not trusted to leave MMU7 alone, and an OUT is cheap. */
-#define far_map(p) ZXN_WRITE_REG(NR_MMU7, (p))
+void far_map(uint8_t p) __z88dk_fastcall;
 
 void far_init(void); /* remember the page that was in the window */
 void far_done(void); /* put it back: before handing over to another program */

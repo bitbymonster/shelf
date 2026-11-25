@@ -6,6 +6,7 @@ SECTION code_user
 
 PUBLIC _isr_start
 PUBLIC _isr_stop
+PUBLIC _far_map
 EXTERN _rt_tick
 
 defc VEC_TABLE = 0x5b00
@@ -67,3 +68,10 @@ isr_entry:
     reti
 
 saved_i: defb 0
+
+; void far_map(uint8_t page) __z88dk_fastcall: page into the window (MMU7). A call is five bytes where a call of
+; ZXN_WRITE_REG is nine or ten, and there are a hundred of them.
+_far_map:
+    ld a,l
+    nextreg 0x57,a
+    ret
