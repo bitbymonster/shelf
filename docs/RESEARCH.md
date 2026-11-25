@@ -504,3 +504,6 @@ The footer's second line shows, for the selected game: `played 12x, last 24 Nov 
   record for every game, not just launched ones; not done.
 - To make room the entry keeps the 8.3 name without ".nex" (9 bytes instead of 13), which freed the field for the date.
 - The build needs `--max-allocs-per-node 200000` to fit (about 105 s to compile); BSS ends at $DD79 (about 630 bytes of stack).
+- **Sort orders** are now name, last played (by the running launch number, so it works without a clock),
+  most played, folder, and recently added (by the NEX file's date; implausible dates count as oldest). The new one is last
+  in the list so saved sort settings keep their meaning. BSS now ends at $DE2D (about 450 bytes of stack).

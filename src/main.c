@@ -568,8 +568,8 @@ struct state_head {
 };
 static struct state_head st;
 
-enum { SORT_NAME, SORT_RECENT, SORT_PLAYED, SORT_FOLDER, SORT_N };
-static const char *const sort_names[SORT_N] = {"name", "recent", "most played", "folder"};
+enum { SORT_NAME, SORT_RECENT, SORT_PLAYED, SORT_FOLDER, SORT_ADDED, SORT_N };
+static const char *const sort_names[SORT_N] = {"name", "last played", "most played", "folder", "recently added"};
 static uint8_t sort_mode, sort_rev;
 
 static struct rec *recs(void)
@@ -927,6 +927,14 @@ static void build_keys(void)
             break;
         case SORT_FOLDER:
             prim = dir_rank[e->dir];
+            break;
+        case SORT_ADDED: /* by the file's own date; an unset or implausible one counts as oldest */
+            prim = 0x7fff;
+            if (sane_date(e->fdate, 37)) {
+                prim = (e->fdate >> 9) - 20; /* years since 2000, at most 2060 */
+                prim = ((prim > 60 ? 60 : prim) * 12 + ((e->fdate >> 5) & 15)) * 31 + (e->fdate & 31);
+                prim = 0x7fff - prim;
+            }
             break;
         default:
             prim = 0;
@@ -1740,7 +1748,7 @@ static void draw_bars(void)
     strcat(buf, sort_names[sort_mode]);
     if (sort_rev)
         strcat(buf, " (reversed)");
-    tm_text(14, 0, buf, T_BAR, 30);
+    tm_text(14, 0, buf, T_BAR, 36);
     tm_text(52, 0, "TRUE/INV: sort  EXTEND: fav", T_DIM, 27);
     /* second line: the filter being typed, and how many it leaves */
     strcpy(buf, "find: ");
