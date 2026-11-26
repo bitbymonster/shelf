@@ -844,7 +844,7 @@ static void cus_save(void)
 /* ---- thumbnails ----
  * shelf.art is the atlas: one 72x36 picture per game, which Shelf reads and, from .bmp files beside
  * the games, also builds (tools/mkart.py can build one on a PC too). Layout:
- *     0      "SAR3", u16 count, u8 72, u8 36
+ *     0      "SAR4", u16 count, u8 72, u8 36
  *     8      ART_MAX titles, 32 bytes each: the game's file name without ".nex", padded with NULs
  *     32776  ART_MAX stamps, 4 bytes each: time and date of the .bmp the picture came from (0 = unknown)
  *     36872  ART_MAX pictures of 72*36 bytes, row by row, one byte RRRGGGBB each
@@ -883,6 +883,21 @@ static void art_hash_add(uint16_t j, uint16_t h)
     tab[i] = j + 1;
 }
 
+/* A game's name in the atlas: its title and four hex digits of its key (its folder and file), so that two games with the same title,
+ * in different folders, have a picture each. At most 31 characters. */
+static void art_key(const struct entry *e, char *out)
+{
+    uint8_t n = strlen(e->title), i;
+    uint16_t k = (uint16_t)e->key;
+    if (n > 26)
+        n = 26;
+    memcpy(out, e->title, n);
+    out[n++] = '~';
+    for (i = 0; i < 4; i++, k <<= 4)
+        out[n++] = "0123456789abcdef"[k >> 12];
+    out[n] = 0;
+}
+
 static uint16_t art_find(const char *title, uint16_t h)
 {
     uint16_t i = h & (ART_HASH - 1), v;
@@ -919,7 +934,7 @@ static void art_open(void)
     if (art_fh == 0xff)
         return;
     j = 0;
-    if (esx_f_read(art_fh, hd, 8) != 8 || memcmp(hd, "SAR3", 4) || hd[6] != ART_W || hd[7] != ART_H ||
+    if (esx_f_read(art_fh, hd, 8) != 8 || memcmp(hd, "SAR4", 4) || hd[6] != ART_W || hd[7] != ART_H ||
         (j = hd[4] | (hd[5] << 8)) > ART_MAX)
         goto bad;
     /* a picture appended but never flushed (the card was pulled or the machine reset) is not in the file: its title is */
@@ -954,7 +969,7 @@ static void art_create(void)
     art_fh = esx_f_open("shelf.art", ESX_MODE_RW | ESX_MODE_OPEN_CREAT_TRUNC);
     if (art_fh == 0xff)
         return;
-    memcpy(ART_THUMB, "SAR3\0\0\x48\x24", 8); /* 72 = 0x48, 36 = 0x24 */
+    memcpy(ART_THUMB, "SAR4\0\0\x48\x24", 8); /* 72 = 0x48, 36 = 0x24 */
     esx_f_write(art_fh, ART_THUMB, 8);
     memset(ART_THUMB, 0, ART_BYTES);
     while (left) { /* the tables, zeroed, so the pictures that follow are appended not seeked to */
@@ -1200,7 +1215,8 @@ static void attach_all(void)
         e = ent_ptr(base_cur, i);
         key = e->key;
         h16 = e->h16;
-        strcpy(title, e->title);
+        art_key(e, title);
+        h16 = hash16(title);
         r = find_rec(key);
         last = r ? r->last : 0;
         count = r ? r->count : 0;
@@ -1472,7 +1488,7 @@ static void imp_finish(void)
         return;
     }
     memset(title, 0, ART_TITLE);
-    strcpy(title, imp_ent.title);
+    art_key(&imp_ent, title);
     stamp[0] = imp_ent.stime;
     stamp[1] = imp_ent.sdate;
     esx_f_seek(art_fh, ART_KEYS_OFF + (uint32_t)imp_rec * ART_TITLE, ESX_SEEK_SET);
@@ -1484,7 +1500,7 @@ static void imp_finish(void)
     sp[0] = stamp[0];
     sp[1] = stamp[1];
     if (imp_new) {
-        art_hash_add(imp_rec, imp_ent.h16);
+        art_hash_add(imp_rec, hash16(title));
         art_count++;
         hd[0] = (uint8_t)art_count;
         hd[1] = (uint8_t)(art_count >> 8);
