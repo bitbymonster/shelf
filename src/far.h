@@ -28,7 +28,7 @@
  *   58      the .bmp files the dialog offers: 100 records of 80 bytes (46 path, 28 shown name)
  *   59-73   customisations (shelf.cus): up to 1024 records of 111 bytes, 73 to a page
  *   74      their hash table (2048 slots)
- *   80, 81  (bank 40) tile patterns, loaded from the NEX file, copied to bank 5 at start-up
+ *   80      (bank 40) tile patterns, loaded from the NEX file, copied to bank 5 at start-up; 81 the importer (src/ovl2.c)
  *   82, 83  (bank 41) the overlay (src/ovl.c)
  *
  * Nothing is above page 95: a 1 MB Next has 768K for programs, pages 0-95 (the NEX header says so: RAM required = 0).

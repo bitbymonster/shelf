@@ -26,6 +26,7 @@
 #include "version.h"
 
 #define PG_OVL 83 /* bank 41's upper half: ovl.c, assembled at $E000 and paged into the window while it runs */
+#define PG_OVL2 81 /* bank 40's upper half: ovl2.c, the same */
 #define MAX_ENTRIES 1024
 #define MAX_DIRS 1024
 #define MAX_DEPTH 4
@@ -257,7 +258,7 @@ uint8_t imp_open_nex(uint32_t *off);
 uint8_t imp_open_bmp(uint32_t *offp);
 uint8_t imp_step(void);
 void dlg_rect(void);
-void grp_label(char *out);
+void ov_bars(void);
 void grp_next(void);
 void grp_account(uint8_t keep);
 static void camel_in(char *d, const char *s, uint8_t n)
@@ -1375,7 +1376,7 @@ static uint8_t imp_start(uint16_t e, uint8_t pv)
         return 0;
     }
     imp_active = 1;
-    far_map(PG_OVL);
+    far_map(PG_OVL2);
     if (!(imp_nex ? imp_open_nex(&off) : imp_open_bmp(&off))) {
         imp_fail();
         return 0;
@@ -1697,74 +1698,37 @@ static char *put_date(char *p, uint16_t d)
     return ov_put_date(p, d);
 }
 
+/* What the header and footer show (src/ovl.c makes the text: the program has no room). Filled in here, where the
+ * window is ours, then handed over. */
+struct bars bars;
+
 static void draw_bars(void)
 {
-    char *dbuf = (char *)bounce, buf[40], *p;
+    struct entry *e = &be;
     struct rec *r;
-    uint16_t rd;
-    tm_target(1);
-    tm_clear_rect(0, 0, TM_COLS, 4);
-    strcpy(buf, "sort: ");
-    strcat(buf, sort_names[sort_mode]);
-    if (sort_rev)
-        strcat(buf, " (reversed)");
-    tm_text(14, 0, buf, T_BAR, 36);
-    far_map(PG_OVL);
-    grp_label(buf); /* the group shown (GRAPH changes it) */
-    tm_text(52, 0, buf, grp_f ? T_HILITE : T_DIM, 19);
-    tm_text(72, 0, BUILD_LABEL, T_DIM, 8); /* which build this is */
-    /* second line: the filter being typed, and how many it leaves */
-    strcpy(buf, "find: ");
-    strcat(buf, filter);
-    strcat(buf, "_");
-    tm_text(14, 1, buf, T_WHITE, 33); /* (the logo, a sprite, is at the left of both lines) */
-    p = buf;
-    if (flen || grp_f) {
-        p = put_num(p, view_count);
-        strcpy(p, " of ");
-        p += 4;
-    }
-    p = put_num(p, cur_count);
-    strcpy(p, " items");
-    tm_text(47, 1, buf, T_BAR, 17);
-    if (scanning)
-        tm_text(64, 1, "scanning...", T_BAR, 11);
-    else if (imp_active)
-        tm_text(64, 1, "importing art...", T_BAR, 16);
+    bars.sortname = sort_names[sort_mode];
+    bars.rev = sort_rev;
+    bars.filter = filter;
+    bars.flen = flen;
+    bars.view_count = view_count;
+    bars.cur_count = cur_count;
+    bars.busy = scanning ? 1 : imp_active ? 2 : 0;
+    bars.has = view_count != 0;
     if (view_count) {
-        ent_get(base_cur, view_at(selected), &be);
-        dir_long(dirs_cur, be.dir, dbuf);
-        show_name(&be);
-        tm_text(2, 2, be.title, T_WHITE, 32);
-        tm_text(2, 3, dbuf[0] ? dbuf : ".", T_BAR, 40);
-        r = find_rec(be.key); /* the date of the last launch is in the history */
-        rd = r ? r->date : 0; /* (the window is the overlay's while text is made) */
-        p = buf;
-        if (!be.count)
-            strcpy(p, "never played");
-        else {
-            strcpy(p, "played ");
-            p = put_num(p + 7, be.count);
-            *p++ = 'x';
-            if (sane_date(rd, 40)) {
-                strcpy(p, ", last ");
-                p = put_date(p + 7, rd);
-            }
-            *p = 0;
-        }
-        tm_text(44, 2, buf, T_DIM, 34);
-        if (sane_date(be.fdate, 37)) {
-            strcpy(buf, "file ");
-            *put_date(buf + 5, be.fdate) = 0;
-            tm_text(44, 3, buf, T_DIM, 20);
-        }
-        /* where the picture came from, or why there is none (a .bmp that could not be read shows here) */
-        tm_text(62, 3, be.spare & SP_PIC ? "pic: chosen" : be.art != NONE16 ? (be.stime | be.sdate ? "pic: .bmp" : "pic: NEX screen") :
-                       BIT_GET(imp_bad, view_at(selected)) ? (be.stime | be.sdate ? "pic: .bmp unreadable" : "pic: none in NEX") :
-                       be.stime | be.sdate ? "pic: waiting" : "pic: none yet", T_DIM, 18);
-    } else
-        tm_text(2, 2, !cur_count ? (scanning ? "Looking..." : "No .nex files found") : "No matches", T_WHITE, 40);
-    tm_target(0);
+        ent_get(base_cur, view_at(selected), e);
+        dir_long(dirs_cur, e->dir, (char *)bounce);
+        show_name(e);
+        r = find_rec(e->key); /* the date of the last launch is in the history */
+        bars.rd = r ? r->date : 0;
+        bars.bad = BIT_GET(imp_bad, view_at(selected)) != 0;
+        bars.title = e->title;
+        bars.dir = (char *)bounce;
+        bars.count = e->count;
+        bars.fdate = e->fdate;
+        bars.pic = (e->spare & SP_PIC ? 1 : 0) | (e->art != NONE16 ? 2 : 0) | (e->stime | e->sdate ? 4 : 0);
+    }
+    far_map(PG_OVL);
+    ov_bars();
 }
 
 /* Scroll so that the selected row is in view (publish() hands the result to the interrupt). */
@@ -2388,7 +2352,7 @@ static void imp_work(void)
                 return;
         }
     } else {
-        far_map(PG_OVL);
+        far_map(PG_OVL2);
         if (imp_step())
             imp_finish();
     }

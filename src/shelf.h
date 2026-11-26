@@ -88,3 +88,11 @@ extern uint16_t imp_rec, imp_w, imp_h, imp_y0, imp_ch, imp_r, imp_re, imp_rows;
 void imp_fail(void);
 
 #endif
+
+/* the header and footer's text (draw_bars in main.c fills this in, ov_bars in ovl.c draws it) */
+struct bars {
+    const char *sortname, *filter, *title, *dir;
+    uint16_t view_count, cur_count, rd, count, fdate;
+    uint8_t rev, flen, busy, has, bad, pic; /* busy 1 scanning, 2 importing; pic bits: 1 chosen, 2 has art, 4 from a .bmp */
+};
+extern struct bars bars;

@@ -1,0 +1,236 @@
+/* The importer's parts that read and scale a picture: a second overlay, in bank 40 (page PG_OVL2 in main.c), mapped
+ * over the far window while they run. The same rule as ovl.c: nothing here may touch the window. */
+#pragma codeseg BANK_40_H
+#include <ctype.h>
+#include <string.h>
+#include "video.h"
+#include <arch/zxn/esxdos.h>
+#include "shelf.h"
+
+/* ---- the importer's parts that read and scale a picture (main.c has the rest) ---- */
+static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+
+static uint16_t u16le(const uint8_t *p) { return p[0] | (p[1] << 8); }
+static uint32_t u32le(const uint8_t *p) { return u16le(p) | ((uint32_t)u16le(p + 2) << 16); }
+
+/* 3 bits to 8 */
+static uint8_t x3(uint8_t v)
+{
+    return (v << 5) | (v << 2) | (v >> 1);
+}
+
+static void pal_nex(uint8_t i, uint8_t b0, uint8_t b1) /* a Next palette entry: RRRGGGBB, then blue's low bit */
+{
+    IMP_PAL[i * 3 + 0] = x3(b0 >> 5);
+    IMP_PAL[i * 3 + 1] = x3((b0 >> 2) & 7);
+    IMP_PAL[i * 3 + 2] = x3(((b0 & 3) << 1) | (b1 & 1));
+}
+
+/* The NEX's loading screen: sets up the picture's size and place, and the palette. */
+uint8_t imp_open_nex(uint32_t *off)
+{
+    uint8_t *b = imp_buf, f, i, v, pal;
+    uint16_t k, m;
+    if (esx_f_read(imp_fh, b, 16) != 16 || memcmp(b, "Next", 4))
+        return 0;
+    f = b[10];
+    imp_w = 256;
+    imp_h = 192;
+    imp_ula = 0;
+    if (!(f & 3)) {
+        if (!(f & 4))
+            return 0; /* none, or only a screen this does not read */
+        imp_w = 128;
+        imp_h = 96;
+    }
+    if (f & 1)
+        imp_ula = 0;
+    else if (f & 2)
+        imp_ula = 1;
+    imp_topdown = 1;
+    imp_bpp = 8;
+    imp_stride = imp_w;
+    pal = (f & 5) && !(f & 0x80); /* a palette follows the header */
+    *off = pal ? 1024 : 512;
+    imp_off = *off;
+    if (imp_ula) { /* the 16 Spectrum colours: index = bright * 8 + colour */
+        for (i = 0; i < 16; i++) {
+            v = i & 8 ? 255 : 197;
+            IMP_PAL[i * 3 + 0] = i & 2 ? v : 0;
+            IMP_PAL[i * 3 + 1] = i & 4 ? v : 0;
+            IMP_PAL[i * 3 + 2] = i & 1 ? v : 0;
+        }
+    } else if (pal) {
+        esx_f_seek(imp_fh, 512, ESX_SEEK_SET);
+        for (k = 0; k < 256; k += 120) {
+            m = 256 - k > 120 ? 120 : 256 - k;
+            if (esx_f_read(imp_fh, b, m * 2) != m * 2)
+                return 0;
+            for (i = 0; i < m; i++)
+                pal_nex(k + i, b[i * 2], b[i * 2 + 1]);
+        }
+    } else { /* no palette in the file: the default one */
+        k = 0;
+        do
+            pal_nex(k, k, k & 3 ? 1 : 0);
+        while (++k < 256);
+    }
+    return 1;
+}
+
+/* A .bmp: sets up the same, from its headers. */
+uint8_t imp_open_bmp(uint32_t *offp)
+{
+    uint8_t *b = imp_buf;
+    uint16_t dib, clr, i, n;
+    uint32_t off;
+    int32_t h32;
+    imp_ula = 0;
+    if (esx_f_read(imp_fh, b, 54) != 54 || b[0] != 'B' || b[1] != 'M')
+        return 0;
+    off = u32le(b + 10);
+    dib = (uint16_t)u32le(b + 14);
+    imp_w = (uint16_t)u32le(b + 18);
+    h32 = (int32_t)u32le(b + 22);
+    imp_bpp = b[28];
+    clr = u16le(b + 46);
+    imp_topdown = h32 < 0;
+    imp_h = (uint16_t)(h32 < 0 ? -h32 : h32);
+    if (dib < 40 || u32le(b + 30) > 3 || u32le(b + 30) == 1 || u32le(b + 30) == 2 || (imp_bpp != 8 && imp_bpp != 24 && imp_bpp != 32) ||
+        imp_w < 8 || imp_w > 2048 || imp_h < 8 || imp_h > 2048)
+        return 0;
+    if (imp_bpp == 8) { /* palette: B,G,R,0 quads after the headers */
+        n = clr ? clr : 256;
+        if (n > 256)
+            n = 256;
+        esx_f_seek(imp_fh, 14UL + dib, ESX_SEEK_SET);
+        for (i = 0; i < n; i += 60) { /* 60 quads = 240 bytes */
+            uint16_t k, m = n - i > 60 ? 60 : n - i;
+            if (esx_f_read(imp_fh, b, m * 4) != m * 4)
+                return 0;
+            for (k = 0; k < m; k++) {
+                IMP_PAL[(i + k) * 3 + 0] = b[k * 4 + 2];
+                IMP_PAL[(i + k) * 3 + 1] = b[k * 4 + 1];
+                IMP_PAL[(i + k) * 3 + 2] = b[k * 4];
+            }
+        }
+    }
+    imp_stride = imp_bpp == 8 ? ((uint32_t)imp_w + 3) & ~3UL : imp_bpp == 24 ? ((uint32_t)imp_w * 3 + 3) & ~3UL : (uint32_t)imp_w * 4;
+    *offp = off;
+    return 1;
+}
+
+/* A band of source rows is complete: turn it into one output row and write it to the atlas. */
+static void imp_band_done(void)
+{
+    uint8_t tx, v, brow = imp_band;
+    uint16_t n, r, g, b, bay;
+    for (tx = 0; tx < imp_ow; tx++) {
+        n = (uint16_t)imp_cx[tx] * imp_rows;
+        if (!n)
+            n = 1;
+        r = (IMP_ACC[(tx) * 3 + 0] / n) * 4 + 2; /* back to 8 bits */
+        g = (IMP_ACC[(tx) * 3 + 1] / n) * 4 + 2;
+        b = (IMP_ACC[(tx) * 3 + 2] / n) * 4 + 2;
+        bay = bayer[brow & 3][tx & 3] * 2 + 1;
+        r = (r * 224 + bay * 255) / 8160;
+        g = (g * 224 + bay * 255) / 8160;
+        b = (b * 96 + bay * 255) / 8160;
+        v = ((r > 7 ? 7 : r) << 5) | ((g > 7 ? 7 : g) << 2) | (b > 3 ? 3 : b);
+        imp_out[tx] = v == 0xe3 ? 0xe7 : v; /* 0xE3 is Layer 2's transparent colour */
+    }
+    if (imp_pv) /* the dialog's preview: straight to the screen, one row */
+        l2_blit_rows(PV_X, dlg_y + PV_Y + brow, imp_ow, 1, imp_out);
+    else {
+        esx_f_seek(art_fh, ART_DATA_OFF + (uint32_t)imp_rec * ART_BYTES + (uint32_t)brow * imp_ow, ESX_SEEK_SET);
+        esx_f_write(art_fh, imp_out, imp_ow);
+    }
+    memset(IMP_ACC, 0, imp_ow * 6);
+    imp_rows = 0;
+}
+
+/* One row of a ULA screen as 256 palette indexes (bright * 8 + colour) in imp_buf: its bitmap and attribute rows are far apart. */
+static uint8_t ula_row(uint8_t y)
+{
+    uint8_t *bm = (uint8_t *)bounce, *at = bm + 32, x, bit, a, ink, paper;
+    esx_f_seek(imp_fh, imp_off + (((uint16_t)(y & 0xc0) << 5) | ((uint16_t)(y & 7) << 8) | ((uint16_t)(y & 0x38) << 2)), ESX_SEEK_SET);
+    if (esx_f_read(imp_fh, bm, 32) != 32)
+        return 0;
+    esx_f_seek(imp_fh, imp_off + 6144 + ((uint16_t)(y >> 3) << 5), ESX_SEEK_SET);
+    if (esx_f_read(imp_fh, at, 32) != 32)
+        return 0;
+    for (x = 0; x < 32; x++) {
+        a = at[x];
+        ink = (a & 7) | ((a & 0x40) >> 3);
+        paper = ((a >> 3) & 7) | ((a & 0x40) >> 3);
+        for (bit = 0; bit < 8; bit++)
+            imp_buf[x * 8 + bit] = (bm[x] << bit) & 0x80 ? ink : paper;
+    }
+    return 1;
+}
+
+/* A few source rows. Returns after reading at most IMP_ROWS_PER_STEP rows; 1 when the picture is complete (the caller finishes it:
+ * that touches the window). */
+uint8_t imp_step(void)
+{
+    uint8_t k, tx, bytespp = imp_bpp >> 3;
+    uint16_t y, ty, sx, carry, len, got, px, i;
+    uint32_t remaining, pixbytes;
+    const uint8_t *p;
+    uint8_t cr, cg, cb;
+    for (k = 0; k < IMP_ROWS_PER_STEP && imp_r < imp_re; k++, imp_r++) {
+        y = imp_topdown ? imp_r : imp_h - 1 - imp_r;
+        ty = ((y - imp_y0) * imp_oh) / imp_ch;
+        if (ty != imp_band) {
+            if (imp_band != 0xff)
+                imp_band_done();
+            imp_band = (uint8_t)ty;
+        }
+        imp_rows++;
+        remaining = imp_stride;
+        pixbytes = (uint32_t)imp_w * bytespp;
+        sx = 0;
+        carry = 0;
+        tx = 0;
+        while (remaining) {
+            len = imp_ula ? 256 : remaining > IMP_CHUNK ? IMP_CHUNK : (uint16_t)remaining;
+            got = imp_ula ? (ula_row((uint8_t)y) ? 256 : 0) : esx_f_read(imp_fh, imp_buf, len);
+            if (got != len) {
+                imp_fail();
+                return 0;
+            }
+            remaining -= len;
+            px = pixbytes ? (pixbytes > len ? len : (uint16_t)pixbytes) / bytespp : 0;
+            pixbytes -= (uint32_t)px * bytespp;
+            p = imp_buf;
+            for (i = 0; i < px; i++, sx++) {
+                if (bytespp == 1) {
+                    cr = IMP_PAL[(*p) * 3 + 0];
+                    cg = IMP_PAL[(*p) * 3 + 1];
+                    cb = IMP_PAL[(*p) * 3 + 2];
+                } else {
+                    cb = p[0];
+                    cg = p[1];
+                    cr = p[2];
+                }
+                p += bytespp;
+                IMP_ACC[(tx) * 3 + 0] += cr >> 2;
+                IMP_ACC[(tx) * 3 + 1] += cg >> 2;
+                IMP_ACC[(tx) * 3 + 2] += cb >> 2;
+                carry += imp_ow;
+                if (carry >= imp_w) {
+                    carry -= imp_w;
+                    tx++;
+                }
+            }
+        }
+    }
+    if (imp_r >= imp_re) {
+        if (imp_band != 0xff)
+            imp_band_done();
+        return 1;
+    }
+    return 0;
+}
+
+
