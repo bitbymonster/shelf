@@ -375,6 +375,10 @@ static void scan_begin(void)
 static void scan_next_dir(void)
 {
     scan_abort();
+    if (art_last) { /* the top art folder was the last thing to do: the folders after it were scanned long ago */
+        scanning = 0;
+        return;
+    }
     scan_pos++;
     if (scan_pos == root_art && !art_last)
         scan_pos++;
