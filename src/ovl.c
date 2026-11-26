@@ -520,3 +520,43 @@ void ov_bars(void)
         tm_text(0, 3, !bars.cur_count ? (bars.busy == 1 ? "Looking..." : "No .nex files found") : "No matches", T_WHITE, 40);
     tm_target(0);
 }
+
+/* Shelf keeps its files in shelf.d beside shelf.nex. Made on first run; files from older versions (which kept
+ * them beside shelf.nex) are moved in, so tags, history and pictures survive. `buf` is scratch (40 bytes). */
+void ov_data_dir(const char *dir, char *buf)
+{
+    static const char *const nm[4] = {"idx", "dat", "cus", "art"};
+    char *b = buf + 16;
+    uint8_t i;
+    esx_f_chdir(dir);
+    esx_f_mkdir("shelf.d"); /* (fails harmlessly when it is there) */
+    for (i = 0; i < 4; i++) {
+        strcpy(buf, "shelf.");
+        strcat(buf, nm[i]);
+        strcpy(b, "shelf.d/");
+        strcat(b, buf);
+        esx_f_rename(buf, b); /* fails when there is no old file, or the new one exists */
+    }
+}
+
+/* Does every word of the filter appear in the title, as a subsequence? */
+uint8_t ov_matches(const char *filter, const char *title)
+{
+    const char *f = filter, *t;
+    while (*f) {
+        if (*f == ' ') {
+            f++;
+            continue;
+        }
+        t = title;
+        while (*f && *f != ' ') {
+            while (*t && tolower(*t) != tolower(*f))
+                t++;
+            if (!*t)
+                return 0;
+            t++;
+            f++;
+        }
+    }
+    return 1;
+}

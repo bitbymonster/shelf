@@ -21,7 +21,7 @@ Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `
 | key | action |
 |---|---|
 | cursors | move through the grid |
-| letters, digits, space | build the filter; each space-separated word must appear in the title as a subsequence ("mnr" finds "Manic Miner") |
+| letters, digits, space | build the filter; each space-separated word must appear in the name shown on the tile (your own name, if you gave one) as a subsequence ("mnr" finds "Manic Miner") |
 | DELETE | remove the last filter character |
 | BREAK | clear the filter, or with none rescan the folders |
 | joystick | directions move, fire launches |
@@ -30,7 +30,7 @@ Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `
 | TRUE VIDEO | next sort order: name, last played, most played, folder, recently added (by the file's date) |
 | INV VIDEO | reverse the sort order |
 | EDIT | the edit screen for the selected game (below) |
-| ENTER | launch (records last-launched and launch count in `shelf.dat` first) |
+| ENTER | launch (records last-launched and launch count in `shelf.d/shelf.dat` first) |
 
 The selected tile has a sliding, pulsing frame made of sprites. GRAPH shows the next tag.
 
@@ -51,7 +51,7 @@ The selected tile has a sliding, pulsing frame made of sprites. GRAPH shows the 
   tag (up to 12, names of 12 characters; a tag with no games disappears and its place can be used again). The header shows
   which tag GRAPH has selected.
 
-ENTER, EDIT or joystick fire keep the changes, BREAK puts everything back. They are saved in `shelf.cus` (up to 1024 games); the
+ENTER, EDIT or joystick fire keep the changes, BREAK puts everything back. They are saved in `shelf.d/shelf.cus` (up to 1024 games); the
 file name on the card is never touched, and sorting and filtering still use it.
 
 A file name in CamelCase is shown with spaces ("ManicMiner.nex" is "Manic Miner"); a picture called `ManicMiner.bmp` still matches.
@@ -64,7 +64,7 @@ with (`test/big.jds`).
 
 ## Thumbnails
 
-Shelf keeps its pictures in `shelf.art` next to `shelf.nex`: 72x36 per game, up to 1024.
+Shelf keeps its own files (`shelf.idx` scan cache, `shelf.dat` history, `shelf.cus` your edits, `shelf.art` pictures) in a `shelf.d` folder next to `shelf.nex`; files from older versions are moved in on first run. Its pictures are in `shelf.art`: 72x36 per game, up to 1024.
 
 A game's picture is the first of these that exists:
 

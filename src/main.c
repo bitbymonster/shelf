@@ -260,6 +260,8 @@ uint8_t imp_open_sl2(uint32_t *offp);
 uint8_t imp_step(void);
 void dlg_rect(void);
 void ov_bars(void);
+uint8_t ov_matches(const char *filter, const char *title);
+void ov_data_dir(const char *dir, char *buf);
 void grp_next(void);
 void grp_account(uint8_t keep);
 static void camel_in(char *d, const char *s, uint8_t n)
@@ -459,7 +461,7 @@ static void scan_step(void)
  * shelf.idx sits in the folder Shelf was started from: a header, the folder table, then the entries.
  * A reset can land at any time and FAT has no journal, so it is only ever a cache: bad or missing
  * means rescan. Only written when it changed. */
-#define IDX_NAME "shelf.idx"
+static const char IDX_NAME[] = "shelf.d/shelf.idx", F_DAT[] = "shelf.d/shelf.dat", F_CUS[] = "shelf.d/shelf.cus", F_ART[] = "shelf.d/shelf.art";
 struct idx_head {
     char magic[4];  /* "SHX7" */
     uint16_t esize; /* sizeof(struct entry): a rebuilt Shelf with a new layout ignores an old file */
@@ -650,7 +652,7 @@ static struct rec *find_rec(uint32_t key) /* in the window: use at once */
 
 static void state_load(void)
 {
-    uint8_t h = esx_f_open("shelf.dat", ESX_MODE_R | ESX_MODE_OPEN_EXIST), hd[10];
+    uint8_t h = esx_f_open(F_DAT, ESX_MODE_R | ESX_MODE_OPEN_EXIST), hd[10];
     uint16_t n = 0, ok = 0;
     memset(&st, 0, sizeof st);
     rec_hash_build(); /* empty */
@@ -684,7 +686,7 @@ static void state_save(void)
     st.sort = sort_mode;
     st.rev = sort_rev;
     go_home();
-    h = esx_f_open("shelf.dat", ESX_MODE_W | ESX_MODE_OPEN_CREAT_TRUNC);
+    h = esx_f_open(F_DAT, ESX_MODE_W | ESX_MODE_OPEN_CREAT_TRUNC);
     if (h == 0xff)
         return;
     esx_f_write(h, &st, sizeof st);
@@ -809,7 +811,7 @@ static struct cus *cus_find(uint32_t key) /* in the window: use at once */
 
 static void cus_load(void)
 {
-    uint8_t h = esx_f_open("shelf.cus", ESX_MODE_R | ESX_MODE_OPEN_EXIST), hd[6];
+    uint8_t h = esx_f_open(F_CUS, ESX_MODE_R | ESX_MODE_OPEN_EXIST), hd[6];
     uint16_t n;
     cus_n = 0;
     if (h == 0xff)
@@ -831,7 +833,7 @@ static void cus_save(void)
 {
     uint8_t h;
     go_home();
-    h = esx_f_open("shelf.cus", ESX_MODE_W | ESX_MODE_OPEN_CREAT_TRUNC);
+    h = esx_f_open(F_CUS, ESX_MODE_W | ESX_MODE_OPEN_CREAT_TRUNC);
     if (h == 0xff)
         return;
     esx_f_write(h, "SHC4", 4);
@@ -930,7 +932,7 @@ static void art_open(void)
     go_home();
     art_reset_tables();
     imp_idle = 0;
-    art_fh = esx_f_open("shelf.art", ESX_MODE_RW | ESX_MODE_OPEN_EXIST);
+    art_fh = esx_f_open(F_ART, ESX_MODE_RW | ESX_MODE_OPEN_EXIST);
     if (art_fh == 0xff)
         return;
     j = 0;
@@ -966,7 +968,7 @@ static void art_create(void)
     uint32_t left = ART_DATA_OFF - 8;
     uint16_t n;
     go_home();
-    art_fh = esx_f_open("shelf.art", ESX_MODE_RW | ESX_MODE_OPEN_CREAT_TRUNC);
+    art_fh = esx_f_open(F_ART, ESX_MODE_RW | ESX_MODE_OPEN_CREAT_TRUNC);
     if (art_fh == 0xff)
         return;
     memcpy(ART_THUMB, "SAR4\0\0\x48\x24", 8); /* 72 = 0x48, 36 = 0x24 */
@@ -1007,27 +1009,6 @@ static uint16_t *idx_arr(uint8_t page, uint16_t off) /* in the window */
 static uint16_t view_at(uint16_t i)
 {
     return VIEW(i);
-}
-
-static uint8_t matches(const char *title)
-{
-    const char *f = filter, *t;
-    while (*f) {
-        if (*f == ' ') {
-            f++;
-            continue;
-        }
-        t = title;
-        while (*f && *f != ' ') {
-            while (*t && tolower(*t) != tolower(*f))
-                t++;
-            if (!*t)
-                return 0;
-            t++;
-            f++;
-        }
-    }
-    return 1;
 }
 
 /* The alphabetical place of each folder (for the "folder" sort): a merge sort of the folders' numbers by path, in the
@@ -1240,6 +1221,8 @@ static void rebuild_view(uint16_t keep, uint8_t resort)
 {
     uint16_t i, e, n;
     struct entry *p;
+    char *nm = (char *)bounce;
+    struct cus *c;
     if (resort)
         sort_order();
     view_count = 0;
@@ -1258,8 +1241,14 @@ static void rebuild_view(uint16_t keep, uint8_t resort)
         for (i = 0; i < cur_count; i++) {
             e = ORD(i);
             p = ent_ptr(base_cur, e);
-            if ((!grp_f || SP_GROUP(p->spare) == (grp_f == GRP_NONE ? 0 : grp_f)) && matches(p->title))
-                VIEW(view_count++) = e;
+            if (!grp_f || SP_GROUP(p->spare) == (grp_f == GRP_NONE ? 0 : grp_f)) {
+                strcpy(nm, p->title); /* the name as shown: the game's own if it has one */
+                if ((p->spare & SP_NAME) && (c = cus_find(p->key)) != 0)
+                    strcpy(nm, c->name);
+                far_map(PG_OVL);
+                if (ov_matches(filter, nm))
+                    VIEW(view_count++) = e;
+            }
         }
     selected = 0;
     for (i = 0; keep != NONE16 && i < view_count; i++)
@@ -2429,6 +2418,8 @@ void main(void)
     scan_begin();
     draw_all();   /* an empty shell while the cache loads... */
     rt_start();  /* from here the keys, the scroll and the selection frame run from the interrupt */
+    far_map(PG_OVL);
+    ov_data_dir(home, (char *)ebuf);
     idx_load();   /* ...then the last known list, drawn at once... */
     state_load();
     cus_load();
