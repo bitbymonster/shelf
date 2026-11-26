@@ -29,12 +29,12 @@ void camel(char *d, const char *s, uint8_t n)
 #define DLG_W 224
 #define DLG_H 160
 #define DLG_COL (DLG_X / 4)
-#define DLG_TOP(y) ((uint8_t)(dlg_y + (y)))
+#define DLG_TOP(y) ((uint8_t)(DLGY + (y)))
 
 /* Layer 2 is a ring of 256 lines that the dialog's top is somewhere in: draw in two parts when it wraps. */
 static void dbox(uint16_t x, uint8_t y, uint16_t w, uint8_t h, uint8_t col)
 {
-    uint8_t ry = dlg_y + y, h1 = h;
+    uint8_t ry = DLGY + y, h1 = h;
     if ((uint16_t)ry + h > 256)
         h1 = -ry;
     l2_rect(x, ry, w, h1, col);
@@ -44,7 +44,7 @@ static void dbox(uint16_t x, uint8_t y, uint16_t w, uint8_t h, uint8_t col)
 
 static void dtext(uint8_t col, uint8_t row, const char *s, uint8_t grp)
 {
-    tm_text(col, (dlg_y / 8 + row) & 31, s, grp, 56);
+    tm_text(col, (dlg_y / 8 + row - 2) & 31, s, grp, 56); /* two rows up: with the 2 lines tm_dy and the boxes 14 up, it lines up */
 }
 
 /* The text of a field, padded with spaces to w cells: it draws over what was there, so nothing is cleared first. */
@@ -64,13 +64,13 @@ static void dpad(uint8_t col, uint8_t row, const char *s, uint8_t grp, uint8_t w
  * and nothing else. */
 void dlg_draw(uint8_t full)
 {
-    uint8_t i, f = edit_field, d = dlg_dirty, ry = dlg_y + 44, h1 = -ry;
+    uint8_t i, f = edit_field, d = dlg_dirty, ry = DLGY + 44, h1 = -ry;
     if (full) {
-        l2_box(DLG_X, DLG_TOP(0), DLG_W, DLG_H, 0xff, C_BG);
-        dbox(DLG_X + 1, 1, DLG_W - 2, 9, 0x92);
+        l2_box(DLG_X, DLG_TOP(-1), DLG_W, DLG_H + 1, 0xff, C_BG);
+        dbox(DLG_X + 1, 0, DLG_W - 2, 10, 0x92); /* the title bar, a line taller at the top so the text clears the outline */
         dbox(PV_X - 1, PV_Y - 1, PV_W + 2, PV_H + 2, 0x92); /* the whole picture: the importer draws it (imp_band_done) */
         for (i = 0; i < 20; i++)
-            tm_clear_rect(DLG_COL, (dlg_y / 8 + i) & 31, DLG_W / 4, 1);
+            tm_clear_rect(DLG_COL, (dlg_y / 8 + i - 2) & 31, DLG_W / 4, 1);
         dtext(DLG_COL + 2, 0, "EDIT", T_HILITE);
         dtext(DLG_COL + 12, 0, etitle, T_WHITE);
         d = 63;
@@ -269,7 +269,7 @@ static uint8_t share(uint16_t v, uint16_t w, uint8_t n)
 
 static void xor_rect(void)
 {
-    uint8_t x, y = dlg_y + PV_Y + pv_ry;
+    uint8_t x, y = DLGY + PV_Y + pv_ry;
     for (x = 0; x < pv_rw; x++) {
         l2_xor(PV_X + pv_rx + x, y, 1);
         l2_xor(PV_X + pv_rx + x, y + pv_rh - 1, 1);

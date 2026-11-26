@@ -186,7 +186,7 @@ static void imp_band_done(void)
         imp_out[tx] = v == 0xe3 ? 0xe7 : v; /* 0xE3 is Layer 2's transparent colour */
     }
     if (imp_pv) /* the dialog's preview: straight to the screen, one row */
-        l2_blit_rows(PV_X, dlg_y + PV_Y + brow, imp_ow, 1, imp_out);
+        l2_blit_rows(PV_X, DLGY + PV_Y + brow, imp_ow, 1, imp_out);
     else {
         esx_f_seek(art_fh, ART_DATA_OFF + (uint32_t)imp_rec * ART_BYTES + (uint32_t)brow * imp_ow, ESX_SEEK_SET);
         esx_f_write(art_fh, imp_out, imp_ow);
@@ -268,7 +268,7 @@ static uint8_t imp_step_cols(void)
             row[gi] = v == 0xe3 ? 0xe7 : v;
         }
         if (imp_pv)
-            l2_blit_cols(PV_X + imp_r, dlg_y + PV_Y + ty, nc, 1, row);
+            l2_blit_cols(PV_X + imp_r, DLGY + PV_Y + ty, nc, 1, row);
         else {
             esx_f_seek(art_fh, ART_DATA_OFF + (uint32_t)imp_rec * ART_BYTES + (uint32_t)ty * imp_ow + imp_r, ESX_SEEK_SET);
             esx_f_write(art_fh, row, nc);

@@ -83,6 +83,7 @@ extern uint8_t gtyping;              /* the dialog's group field is a name being
 
 extern const uint8_t panel_col[8][2]; /* a panel's colour, and when selected */
 extern uint8_t dlg_dirty; /* the fields of the dialog to draw again: 1 name, 2 picture, 4 file, 8 colour */
+#define DLGY ((uint8_t)(dlg_y - 14)) /* the dialog's boxes are 14 lines above its text rows (the text sits 2 lines lower: tm_dy) */
 extern uint8_t edit_field, edit_pos, edit_art, edit_cropped, dlg_y; /* the dialog's state (main.c) */
 
 extern uint8_t pic_dir, pic_none; /* the file field: which way it was moved; no pictures found */

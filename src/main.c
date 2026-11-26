@@ -2264,7 +2264,6 @@ static void edit_begin(void)
     BIT_CLR(art_done, edit_e); /* the picture is read for the dialog */
     tgt_show = 0;              /* no selection frame over it */
     edit_on = 1;
-    tm_dy = 0; /* the dialog's text sits where its boxes want it */
     edit_load();
     ovl_draw(1);
 }
@@ -2293,7 +2292,6 @@ static void edit_end(uint8_t keep)
         imp_abort();
     imp_pv = 0;
     edit_on = 0;
-    tm_dy = 2;
     if (keep)
         rebuild_view(edit_e, 0); /* its group may have changed what is shown */
     draw_all(); /* the grid again, and the frame */
