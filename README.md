@@ -39,8 +39,10 @@ The selected tile has a sliding, pulsing frame made of sprites. GRAPH shows the 
 - **Name** (the default): a text field with an insertion point. LEFT/RIGHT move it, typing inserts (letters, digits, space; CAPS SHIFT for
   capitals), DELETE removes the character before it.
 - **Picture**: on the right the whole picture (the loading screen or the .bmp, scaled to 64x48 and drawn as it is read) with
-  the window that is cut from it outlined; LEFT/RIGHT slide the window (the thumbnail on the left is imported again and
-  changes a moment later). A picture of another shape is squeezed into the 4:3 box; the outline is still right.
+  the window that is cut from it outlined. The window is always 2:1, like the thumbnail: LEFT/RIGHT move it across, CAPS SHIFT +
+  UP/DOWN move it up and down (plain UP/DOWN still change field), K makes it smaller (zoom in, up to 6 steps) and J bigger (the
+  biggest a 2:1 window can be). The thumbnail on the left is imported again and changes a moment later; the line at the bottom
+  of the dialog says which keys do what. A picture of another shape is squeezed into the 4:3 box; the outline is still right.
 - **File**: LEFT/RIGHT go through the .bmp files nearby (the game's folder, its `art` folder, the top `art` folder, the top
   folder; up to 100) and use the one shown instead of the automatic picture; "(automatic)" goes back to the usual search.
   Useful for a screenshot that is not named like the game. It is imported at once, and the preview shows the new picture.

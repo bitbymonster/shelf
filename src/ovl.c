@@ -3,6 +3,7 @@
  * the window (no ent_ptr, cus_find, view_at...): it only draws, and edits the working copy `ec`. */
 #pragma codeseg BANK_41_H
 #include <ctype.h>
+#include <z80.h>
 #include <string.h>
 #include "video.h"
 #include <arch/zxn/esxdos.h>
@@ -72,8 +73,7 @@ void dlg_draw(uint8_t full)
             tm_clear_rect(DLG_COL, (dlg_y / 8 + i) & 31, DLG_W / 4, 1);
         dtext(DLG_COL + 2, 0, "EDIT", T_HILITE);
         dtext(DLG_COL + 12, 0, etitle, T_WHITE);
-        dtext(DLG_COL + 2, 18, "UP/DOWN field   ENTER keep   BREAK undo", T_BAR);
-        d = 31;
+        d = 63;
     }
     if (d & 1) { /* name: a box, the text, and the insertion point */
         dtext(DLG_COL + 2, 3, "Name", f == 0 ? T_HILITE : T_DIM);
@@ -116,6 +116,8 @@ void dlg_draw(uint8_t full)
         } else
             dpad(DLG_COL + 12, 16, ec.group ? gnames + (ec.group - 1) * GNAME : "(none)", ec.group ? T_WHITE : T_DIM, 31);
     }
+    if (d & 32) /* the hint line: what the keys do here */
+        dpad(DLG_COL + 2, 18, f == 1 ? "LEFT/RIGHT CAPS+UP/DOWN move  K/J zoom" : "UP/DOWN field   ENTER keep   BREAK undo", T_BAR, 38);
     dlg_dirty = 0;
 }
 
@@ -244,32 +246,84 @@ static void grp_commit(void)
     }
 }
 
-/* The window the thumbnail is cut from, outlined on the preview by inverting pixels: drawing it again erases it. */
-static void xor_rect(uint8_t cr)
+/* The window of the picture (imp_w x imp_h) that becomes the thumbnail, from its place (xi across, yi down: 0-16) and zoom z
+ * (0-6): o[0..3] = x, width, y, height in picture pixels. It is 2:1 like the thumbnail and, at zoom 0, as big as that can be. */
+void win_calc(uint8_t xi, uint8_t yi, uint8_t z, uint16_t *o)
 {
-    uint8_t y = dlg_y + PV_Y + (uint8_t)((PV_H - pv_rh) * (cr - 1) / 16), x;
-    for (x = 0; x < PV_W; x++) {
-        l2_xor(PV_X + x, y, 1);
-        l2_xor(PV_X + x, y + pv_rh - 1, 1);
-    }
-    l2_xor(PV_X, y + 1, pv_rh - 2);
-    l2_xor(PV_X + PV_W - 1, y + 1, pv_rh - 2);
+    uint16_t mw = imp_w < 2 * imp_h ? imp_w : 2 * imp_h;
+    o[1] = (mw * (8 - z)) >> 3;
+    o[3] = o[1] >> 1 ? o[1] >> 1 : 1;
+    o[0] = ((imp_w - o[1]) * xi) >> 4;
+    o[2] = ((imp_h - o[3]) * yi) >> 4;
 }
 
+/* v of a whole of w, as a share of n: (v * n) / w without overflowing 16 bits (w up to 2048, n up to 64) */
+static uint8_t share(uint16_t v, uint16_t w, uint8_t n)
+{
+    while (w > 1023) {
+        w >>= 1;
+        v >>= 1;
+    }
+    return (uint8_t)((v * n) / w);
+}
+
+static void xor_rect(void)
+{
+    uint8_t x, y = dlg_y + PV_Y + pv_ry;
+    for (x = 0; x < pv_rw; x++) {
+        l2_xor(PV_X + pv_rx + x, y, 1);
+        l2_xor(PV_X + pv_rx + x, y + pv_rh - 1, 1);
+    }
+    l2_xor(PV_X + pv_rx, y + 1, pv_rh - 2);
+    l2_xor(PV_X + pv_rx + pv_rw - 1, y + 1, pv_rh - 2);
+}
+
+/* The window outlined on the preview of the whole picture by inverting pixels: drawing it again erases it. */
 void dlg_rect(void)
 {
-    uint8_t cr = ec.crop ? ec.crop : 1;
+    uint16_t o[4];
     if (pv_rect)
-        xor_rect(rect_cr);
-    xor_rect(cr);
-    rect_cr = cr;
+        xor_rect();
+    win_calc(ec.cx ? ec.cx - 1 : 8, ec.crop ? ec.crop - 1 : 0, ec.zoom, o);
+    pv_rx = share(o[0], imp_w, PV_W);
+    pv_rw = share(o[1], imp_w, PV_W);
+    pv_ry = share(o[2], imp_h, PV_H);
+    pv_rh = share(o[3], imp_h, PV_H);
+    if (pv_rw < 3)
+        pv_rw = 3;
+    if (pv_rh < 3)
+        pv_rh = 3;
+    if (pv_rx + pv_rw > PV_W)
+        pv_rx = PV_W - pv_rw;
+    if (pv_ry + pv_rh > PV_H)
+        pv_ry = PV_H - pv_rh;
+    xor_rect();
     pv_rect = 1;
+}
+
+/* The window moves (CAPS SHIFT + the cursors, or LEFT/RIGHT) or changes size (K and J): d is -1 or 1. */
+static void win_move(uint8_t what, int8_t d)
+{
+    int8_t v;
+    if (what == 0) { /* across */
+        v = (ec.cx ? ec.cx - 1 : 8) + d;
+        if (v >= 0 && v <= 16)
+            ec.cx = v + 1, edit_cropped = 1;
+    } else if (what == 1) { /* down */
+        v = (ec.crop ? ec.crop - 1 : 0) + d;
+        if (v >= 0 && v <= 16)
+            ec.crop = v + 1, edit_cropped = 1;
+    } else { /* zoom: d > 0 is in, a smaller window */
+        v = ec.zoom + d;
+        if (v >= 0 && v <= 6)
+            ec.zoom = v, edit_cropped = 1;
+    }
 }
 
 /* A key press (K_ bits) in the dialog: 0 nothing, 1 something changed, 2 keep, 3 undo. */
 uint8_t dlg_key(uint16_t k)
 {
-    uint8_t cr = ec.crop ? ec.crop : 1, n = strlen(ec.name), f = edit_field, o = f;
+    uint8_t n = strlen(ec.name), f = edit_field, o = f;
     edit_cropped = pic_dir = 0;
     if (k & (K_EDIT | K_FIRE)) {
         grp_commit();
@@ -277,12 +331,19 @@ uint8_t dlg_key(uint16_t k)
     }
     if (k & K_BREAK)
         return 3;
+    if (f == 1 && !(z80_inp(0xfefe) & 1)) { /* with CAPS SHIFT in the picture field the cursors move the window up and down */
+        if (k & K_UP)
+            win_move(1, -1);
+        if (k & K_DOWN)
+            win_move(1, 1);
+        k &= ~(K_UP | K_DOWN);
+    }
     if (k & K_UP)
         f = f ? f - 1 : 4;
     if (k & K_DOWN)
         f = f == 4 ? 0 : f + 1;
-    if (f != o) /* the focus moves: the field it leaves and the one it reaches are drawn again */
-        dlg_dirty |= (1 << o) | (1 << f);
+    if (f != o) /* the focus moves: the field it leaves and the one it reaches are drawn again, and the hint */
+        dlg_dirty |= (1 << o) | (1 << f) | 32;
     edit_field = f;
     if (k & K_DELETE) { /* the character before the insertion point */
         if (f == 0 && edit_pos) {
@@ -296,8 +357,8 @@ uint8_t dlg_key(uint16_t k)
     } else if (k & K_RIGHT) {
         if (f == 0 && edit_pos < n)
             edit_pos++, dlg_dirty |= 1;
-        else if (f == 1 && cr < 17)
-            ec.crop = cr + 1, edit_cropped = 1;
+        else if (f == 1)
+            win_move(0, 1);
         else if (f == 2)
             pic_dir = 1;
         else if (f == 3)
@@ -308,8 +369,8 @@ uint8_t dlg_key(uint16_t k)
     if (!(k & K_DELETE) && (k & K_LEFT)) {
         if (f == 0 && edit_pos)
             edit_pos--, dlg_dirty |= 1;
-        else if (f == 1 && cr > 1)
-            ec.crop = cr - 1, edit_cropped = 1;
+        else if (f == 1)
+            win_move(0, -1);
         else if (f == 2)
             pic_dir = 255;
         else if (f == 3)
@@ -321,7 +382,7 @@ uint8_t dlg_key(uint16_t k)
         dlg_dirty |= 4;
     if (edit_cropped && pv_rect)
         dlg_rect();
-    return pic_dir ? 4 : k != 0;
+    return pic_dir ? 4 : k != 0 || edit_cropped;
 }
 
 /* A typed character: 0 nothing, 1 the name changed, 2 keep (ENTER). */
@@ -348,10 +409,20 @@ uint8_t dlg_char(uint8_t c)
         dlg_dirty |= 16;
         return 1;
     }
+    if (edit_field == 1) { /* K zooms in (a smaller window), J out */
+        edit_cropped = 0;
+        if (c == 'k' || c == 'K')
+            win_move(2, 1);
+        else if (c == 'j' || c == 'J')
+            win_move(2, -1);
+        if (edit_cropped && pv_rect)
+            dlg_rect();
+        return edit_cropped;
+    }
     if (n >= LFN_SHOW || c < ' ' || c > 126)
         return 0;
     if (edit_field)
-        dlg_dirty |= 1 | (1 << edit_field);
+        dlg_dirty |= 1 | (1 << edit_field) | 32;
     edit_field = 0;
     dlg_dirty |= 1;
     memmove(ec.name + edit_pos + 1, ec.name + edit_pos, n - edit_pos + 1);

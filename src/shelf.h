@@ -26,7 +26,7 @@
 #define SP_NAME 0x08u
 #define SP_PIC 0x10u
 #define SP_GROUP(sp) (((sp) >> 5) & 15)
-#define SP_CROP(sp) (((sp) >> 9) & 31)
+#define SP_WIN 0x4000u /* the game has a window set (crop, x or zoom): the importer looks it up */
 #define SP_FAV 0x8000u
 #define GROUPS 12   /* the groups a library can have */
 #define GNAME 13    /* a group's name: 12 characters and the end */
@@ -34,13 +34,17 @@
 /* A game's customisation (shelf.cus): the panel colour, the picture's window, its own name, its group. */
 struct cus {
     uint32_t key;
-    uint8_t colour; /* 0-7, an index into panel_col */
-    uint8_t crop;   /* 0 = the top; 1-17 = the window's place, from the top of the picture to the bottom */
+    uint8_t colour:3; /* 0-7, an index into panel_col */
+    uint8_t cx:5;     /* the window's place across the picture: 0 = the middle; 1-17 = from the left to the right */
+    uint8_t crop;     /* ...and down it: 0 = the top; 1-17 = from the top to the bottom */
     char name[LFN_SHOW + 1];
     char pic[46];   /* a picture chosen by hand: its path (8.3 names), "" = find one */
     char label[28]; /* ...and its name as shown */
-    uint8_t group;  /* 0 = none, 1-GROUPS: which of the names in gnames (added last so older, shorter records still read) */
+    uint8_t group:4; /* 0 = none, 1-GROUPS: which of the names in gnames (added last so older, shorter records still read) */
+    uint8_t zoom:4;  /* the window's size: 0 = as big as a 2:1 band can be, each step 1/8 smaller (up to 6) */
 };
+
+_Static_assert(sizeof(struct cus) == 112, "struct cus is 112 bytes: ec and edit_old are placed by it");
 
 #define gnames ((char *)0x5080)       /* GROUPS * GNAME = 156: the groups' names ("" = unused) */
 #define gnew ((char *)0x4ef0)         /* 16: a group's name being typed in the dialog */
@@ -83,9 +87,10 @@ extern uint8_t edit_field, edit_pos, edit_art, edit_cropped, dlg_y; /* the dialo
 
 extern uint8_t pic_dir, pic_none; /* the file field: which way it was moved; no pictures found */
 extern uint8_t imp_fh, imp_bpp, imp_topdown, imp_band, imp_ula, imp_pv, imp_ow, imp_oh, art_fh;
-extern uint8_t pv_state, pv_rect, rect_cr, pv_rh; /* the importer's state, and the preview's */
+extern uint8_t pv_state, pv_rect, pv_rx, pv_ry, pv_rw, pv_rh; /* the importer's state, and the preview's */
 extern uint32_t imp_off, imp_stride;
-extern uint16_t imp_rec, imp_w, imp_h, imp_y0, imp_ch, imp_r, imp_re, imp_rows;
+extern uint16_t imp_rec, imp_w, imp_h, imp_x0, imp_cw, imp_y0, imp_ch, imp_r, imp_re, imp_rows;
+void win_calc(uint8_t xi, uint8_t yi, uint8_t z, uint16_t *o); /* ovl.c: the window (x0, width, y0, height) of the picture */
 void imp_fail(void);
 
 #endif

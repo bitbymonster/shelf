@@ -204,6 +204,10 @@ uint8_t imp_step(void)
             pixbytes -= (uint32_t)px * bytespp;
             p = imp_buf;
             for (i = 0; i < px; i++, sx++) {
+                if (sx < imp_x0 || sx >= imp_x0 + imp_cw) { /* outside the window */
+                    p += bytespp;
+                    continue;
+                }
                 if (bytespp == 1) {
                     cr = IMP_PAL[(*p) * 3 + 0];
                     cg = IMP_PAL[(*p) * 3 + 1];
@@ -218,8 +222,8 @@ uint8_t imp_step(void)
                 IMP_ACC[(tx) * 3 + 1] += cg >> 2;
                 IMP_ACC[(tx) * 3 + 2] += cb >> 2;
                 carry += imp_ow;
-                if (carry >= imp_w) {
-                    carry -= imp_w;
+                if (carry >= imp_cw) {
+                    carry -= imp_cw;
                     tx++;
                 }
             }

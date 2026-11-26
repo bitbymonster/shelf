@@ -741,7 +741,7 @@ uint8_t grp_f, gtyping; /* the groups: members of each, the one shown, and the d
 /* what attach_all and the dialog put in an entry's `spare` */
 static uint16_t cus_flags(const struct cus *c)
 {
-    return c->colour | (c->name[0] ? SP_NAME : 0) | (c->pic[0] ? SP_PIC : 0) | ((uint16_t)c->group << 5) | ((uint16_t)c->crop << 9);
+    return c->colour | (c->name[0] ? SP_NAME : 0) | (c->pic[0] ? SP_PIC : 0) | ((uint16_t)c->group << 5) | (c->crop | c->cx | c->zoom ? SP_WIN : 0);
 }
 
 static struct cus *cus_at(uint16_t i)
@@ -1265,9 +1265,9 @@ static uint8_t imp_active, imp_new, imp_nex;
 static uint16_t imp_e;
 uint8_t imp_fh = 0xff, imp_bpp, imp_topdown, imp_band, imp_ula, imp_pv, imp_ow, imp_oh;
 uint32_t imp_off; /* a ULA screen's place in the file: its rows are read one at a time */
-uint16_t imp_rec, imp_w, imp_h, imp_y0, imp_ch, imp_r, imp_re, imp_rows;
+uint16_t imp_rec, imp_w, imp_h, imp_x0, imp_cw, imp_y0, imp_ch, imp_r, imp_re, imp_rows;
 uint32_t imp_stride;
-uint8_t pv_state, pv_rect, rect_cr, pv_rh; /* the dialog's preview of the whole picture (below) */
+uint8_t pv_state, pv_rect, pv_rx, pv_ry, pv_rw, pv_rh; /* the dialog's preview of the whole picture (below) */
 static void imp_abort(void)
 {
     if (imp_fh != 0xff)
@@ -1383,12 +1383,24 @@ static uint8_t imp_start(uint16_t e, uint8_t pv)
     }
     imp_ow = pv ? PV_W : ART_W;
     imp_oh = pv ? PV_H : ART_H;
-    imp_ch = imp_w / 2 < imp_h ? imp_w / 2 : imp_h; /* the middle band, 2:1 like the thumbnail */
-    imp_y0 = SP_CROP(imp_ent.spare) ? (imp_h - imp_ch) * (SP_CROP(imp_ent.spare) - 1) / 16 : 0; /* the window: the top (titles sit there), or as set in the edit screen */
-    if (pv) { /* the whole picture; the band's share of it is what the dialog outlines */
-        pv_rh = (uint8_t)(imp_ch * (uint32_t)PV_H / imp_h);
+    if (pv) { /* the whole picture; the dialog outlines the window on it */
+        imp_x0 = imp_y0 = 0;
+        imp_cw = imp_w;
         imp_ch = imp_h;
-        imp_y0 = 0;
+    } else { /* the window: 2:1 like the thumbnail, the top middle unless the edit screen set it */
+        uint16_t o[4];
+        uint8_t xi = 8, yi = 0, z = 0;
+        if ((imp_ent.spare & SP_WIN) && (cp = cus_find(imp_ent.key)) != 0) {
+            xi = cp->cx ? cp->cx - 1 : 8;
+            yi = cp->crop ? cp->crop - 1 : 0;
+            z = cp->zoom;
+        }
+        far_map(PG_OVL);
+        win_calc(xi, yi, z, o);
+        imp_x0 = o[0];
+        imp_cw = o[1];
+        imp_y0 = o[2];
+        imp_ch = o[3];
     }
     imp_r = imp_topdown ? imp_y0 : imp_h - imp_y0 - imp_ch; /* file rows to read: bottom-up files go backwards */
     imp_re = imp_r + imp_ch;
@@ -1396,11 +1408,11 @@ static uint8_t imp_start(uint16_t e, uint8_t pv)
     {
         uint16_t sx, carry = 0;
         uint8_t tx = 0;
-        for (sx = 0; sx < imp_w; sx++) {
+        for (sx = 0; sx < imp_cw; sx++) {
             imp_cx[tx]++;
             carry += imp_ow;
-            if (carry >= imp_w) {
-                carry -= imp_w;
+            if (carry >= imp_cw) {
+                carry -= imp_cw;
                 tx++;
             }
         }
@@ -2245,7 +2257,7 @@ static void edit_begin(void)
 
 static void edit_end(uint8_t keep)
 {
-    uint8_t redo = ec.crop != edit_old.crop || strcmp(ec.pic, edit_old.pic);
+    uint8_t redo = ec.crop != edit_old.crop || ec.cx != edit_old.cx || ec.zoom != edit_old.zoom || strcmp(ec.pic, edit_old.pic);
     if (!keep) {
         ec = edit_old;
         edit_sync();
