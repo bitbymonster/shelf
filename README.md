@@ -62,9 +62,6 @@ with (`test/big.jds`).
 
 ## Thumbnails
 
-The footer's last line says where the selected game's picture came from (`pic: .bmp`, `pic: NEX screen`, `pic: chosen`) or why it has
-none (`pic: .bmp unreadable`, `pic: none in NEX`, `pic: waiting`, `pic: none yet`).
-
 Shelf keeps its pictures in `shelf.art` next to `shelf.nex`: 72x36 per game, up to 1024.
 
 A game's picture is the first of these that exists:
@@ -79,3 +76,9 @@ A game's picture is the first of these that exists:
    NEX files with no such screen (or HiRes, HiColour, 320x256 screens) get none. `tools/mkart.py GAMES_DIR` can
    also build a whole `shelf.art` on a PC from the same screens.
 4. Otherwise a coloured tile.
+
+**Making pictures on a PC from screenshots:** `tools/shotart.py GAMES_DIR` runs each game that has no picture in
+JNext (headless, quicker than real time), takes screenshots at a few moments, keeps the most colourful, cuts away the
+border and a 2:1 band, and writes `Game Name.bmp` beside the game (or into `art/` with `--art`). `--keys enter@400` gets
+past a title screen, `--frames` chooses the moments, `--band middle` takes the band from the middle, `--sheet
+sheet.png` writes a contact sheet. Needs Pillow (`pip install pillow`); `--help` lists everything.
