@@ -321,6 +321,8 @@ const char *zxnet_why(void)
 
 /* The module's whole answer (the "+IPD,n:" markers and all) is taken into buf by rx_stream, with
  * nothing else running; the markers are taken out and the header read after. */
+const char *zxnet_host_header;
+
 uint16_t zxnet_fetch(const char *host, uint16_t port, const char *path, uint32_t from, uint16_t len, uint8_t *buf,
                      uint16_t bufsize, uint32_t *total, uint8_t **body)
 {
@@ -347,7 +349,7 @@ uint16_t zxnet_fetch(const char *host, uint16_t port, const char *path, uint32_t
         char *p = put_s(req, "GET ");
         p = put_s(p, path);
         p = put_s(p, " HTTP/1.1\r\nHost: ");
-        p = put_s(p, host);
+        p = put_s(p, zxnet_host_header ? zxnet_host_header : host);
         p = put_s(p, "\r\nRange: bytes=");
         p = put_u(p, from);
         *p++ = '-';
@@ -570,6 +572,11 @@ static void recover(void)
     (void)at("AT+CIPCLOSE", 100);
     flush_rx();
     (void)at("AT", 100);
+}
+
+void zxnet_recover(void)
+{
+    recover();
 }
 
 uint8_t zxnet_download(zxnet_job *job)

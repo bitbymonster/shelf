@@ -73,6 +73,13 @@ uint32_t zxnet_baud(void);
 uint16_t zxnet_fetch(const char *host, uint16_t port, const char *path, uint32_t from, uint16_t len, uint8_t *buf,
                      uint16_t bufsize, uint32_t *total, uint8_t **body);
 
+/* The Host: header to send, if it is not `host` (connecting to an address, for a site that is told its name by the header);
+ * NULL for host itself. */
+extern const char *zxnet_host_header;
+
+/* After a failed fetch: let the module finish, close its connection, check it answers (zxnet_download does this itself). */
+void zxnet_recover(void);
+
 /* why the last zxnet_fetch / zxnet_download failed (a short text, valid until the next call) */
 const char *zxnet_why(void);
 

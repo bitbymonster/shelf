@@ -34,3 +34,26 @@ small chunks; what the screen does during a chunk; does the same work against bi
 same 24 pictures as 4 runs of six: under 2 s (the clock ticks in 2 s). So the fast baud held, and a 1000-game library is ~3 minutes
 a picture at a time, in short bursts: no need to lay the pack out in runs, or for keep-alive. To find out: the same against
 bitby.monster over the internet (`arttest_web.nex`: 48 pictures, /shelf-test/art.idx and art.pak; `mkpack.py build/pack100 100`).
+
+## Result 2 (real Next, bitby.monster over the internet, 2026-11-26) and what the Candy Crisis notes add
+48 single requests: 41 ok, 7 "connect" failures (they came in runs: 11-12, 15-16, 20, 27, 46), 28 s, 1303 frames; 8 runs of six (48
+pictures): 36 ok, 2 requests failed, 8 s. Baud 1152000. The first test program did not recover after a failure.
+From `candycrisis/notes/progress.md` (2026-11-22/23), which explain it and matter for Shelf:
+- **A failed fetch leaves the module's one connection open, so every next one says "connect".** The library's `recover()` (wait out
+  what is still coming, AT+CIPCLOSE, check AT) is what `zxnet_download` does; `zxnet_fetch` alone does not. `arttest` now calls
+  `zxnet_recover()` after a failure (public since this commit) and retries up to three times, and counts the failures.
+- Hardware, the 4 MB file at 1152000: connecting 27 s, requesting 26 s, the card 64 s, receiving 54 s for ~256 chunks: about
+  100 ms to connect, 100 ms to request, per request, on a LAN. That is the 170 ms measured here. Writing to the card while the
+  module sends loses bytes (`.HTTP` does this and corrupts), so write only after CLOSED.
+- 2000000 baud hung the Next (the request lost bytes); 1152000 works, 115200 is the fallback. The request is sent in paced pieces.
+- The frame counter stops while the module is sending (interrupts off), so time by hand or with the RTC (as `arttest` does).
+- Library bugs fixed there (the header search was 400 bytes, GitHub's is ~550; a failed first chunk was never retried): this copy has them.
+- bitby.monster answers plain http and Range with 206.
+What this means for Shelf (and corrects my first idea of receiving from the frame interrupt: no, the receive is a blocking asm loop with
+interrupts off):
+- The fetch runs with Shelf's frame interrupt off, and needs a frame counter for its timeouts: Shelf's own interrupt must count
+  it (`ZXNET_FRAMES` in the library is for this), since the ROM's is not running.
+- The code goes in a bank of its own (an overlay page like ovl.c, with its buffer in bank 5), the buffer for a picture needs
+  2592 + `ZXNET_HEADROOM` bytes, UART/baud put back with `zxnet_close()` before launching a game.
+- Experiment 2 (`arttest_web2.nex`): the same requests with recovery and retries, by name and by IP (185.199.108.153 with the
+  Host: header; DNS is a suspect for the failures), and the runs of six.

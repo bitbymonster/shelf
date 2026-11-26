@@ -34,18 +34,40 @@ static void fail(const char *what)
         intrinsic_halt();
 }
 
-static void run(uint8_t batch)
+/* up to three tries, the module put straight after a failure; counts what failed and the worst time a request took */
+static uint16_t fails, connect_fails, worst;
+static uint16_t fetch_retry(const char *host, uint32_t from, uint16_t len, uint32_t *total, uint8_t **body)
+{
+    uint8_t k;
+    uint16_t got, f0;
+    for (k = 0; k < 3; k++) {
+        f0 = FRAMES;
+        got = zxnet_fetch(host, AT_PORT, AT_DIR "art.pak", from, len, buf, sizeof buf, total, body);
+        if ((uint16_t)(FRAMES - f0) > worst)
+            worst = FRAMES - f0;
+        if (got == len)
+            return got;
+        fails++;
+        if (!strcmp(zxnet_why(), "connect"))
+            connect_fails++;
+        zxnet_recover();
+    }
+    return 0;
+}
+
+static void run(uint8_t batch, const char *host, const char *label)
 {
     uint16_t i, j, got, ok = 0, bad = 0, reqs = 0;
     uint32_t t0 = secs(), f0 = FRAMES, total = 0;
     uint8_t *body;
+    fails = connect_fails = worst = 0;
+    zxnet_host_header = host == AT_HOST ? 0 : AT_HOST;
     for (i = 0; i < AT_N; i += batch) {
         uint16_t n = AT_N - i < batch ? AT_N - i : batch;
-        got = zxnet_fetch(AT_HOST, AT_PORT, AT_DIR "art.pak", offs[i], n * PIC, buf, sizeof buf, &total, &body);
+        got = fetch_retry(host, offs[i], n * PIC, &total, &body);
         reqs++;
         if (got != n * PIC) {
             bad += n;
-            printf("  at %u: %s\n", i, zxnet_why());
             continue;
         }
         for (j = 0; j < n; j++) {
@@ -57,8 +79,8 @@ static void run(uint8_t batch)
         }
         z80_outp(0xfe, (uint8_t)reqs & 7);
     }
-    printf("batch %u: %u ok, %u bad, %u requests, %lu s (clock), %lu frames\n", batch, ok, bad, reqs,
-           (unsigned long)(secs() - t0), (unsigned long)(FRAMES - f0));
+    printf("%s x%u: %u ok %u bad, %u reqs, %lu s, %lu fr; %u failed tries (%u connect), worst %u fr\n", label, batch, ok, bad, reqs,
+           (unsigned long)(secs() - t0), (unsigned long)(FRAMES - f0), fails, connect_fails, worst);
 }
 
 int main(void)
@@ -83,8 +105,11 @@ int main(void)
         memcpy(&keys[i], body + 8 + i * 8, 4);
         memcpy(&offs[i], body + 12 + i * 8, 4);
     }
-    run(1);
-    run(6);
+    run(1, AT_HOST, "name");
+#ifdef AT_IP
+    run(1, AT_IP, "ip");
+#endif
+    run(6, AT_HOST, "name");
     zxnet_close();
     printf("done\n");
     for (;;)
