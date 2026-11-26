@@ -79,6 +79,6 @@ A game's picture is the first of these that exists:
 
 **Making pictures on a PC from screenshots:** `tools/shotart.py GAMES_DIR` runs each game that has no picture in
 JNext (headless, quicker than real time), takes screenshots at a few moments, keeps the most colourful, cuts away the
-border and a 2:1 band, and writes `Game Name.bmp` beside the game (or into `art/` with `--art`). `--keys enter@400` gets
+border and a 2:1 band, and writes `Game Name.bmp` beside the game (into `art/` with `--art`, or all into one folder with `--out DIR`). `--keys enter@400` gets
 past a title screen, `--frames` chooses the moments, `--band middle` takes the band from the middle, `--sheet
 sheet.png` writes a contact sheet. Needs Pillow (`pip install pillow`); `--help` lists everything.

@@ -15,6 +15,8 @@ the game. Shelf imports that file the next time it scans (README: Thumbnails).
                              full keeps the whole screen (Shelf then takes the top band itself)
     --offset N               with --band: start the band N pixels down instead (in 256x192 screen pixels)
     --art                    write to an `art` folder in the game's folder instead of beside the game
+    --out DIR                write every picture into the one folder DIR (copy it to the card as `art`, beside shelf.nex);
+                             two games with the same file name share one picture, so the second is skipped
     --force                  make pictures even for games that already have one
     --sheet FILE.png         also write a contact sheet of the pictures made (for a quick look, or for a video)
     --only NAME              only games whose file name contains NAME
@@ -25,7 +27,7 @@ the game. Shelf imports that file the next time it scans (README: Thumbnails).
 Needs Python 3 and Pillow (pip install pillow). A game that needs a different moment or keys for its title screen
 can be run again alone: shotart.py DIR --only Name --frames 2500 --keys enter@300 --force
 """
-import argparse, os, shutil, subprocess, sys, tempfile
+import argparse, os, shutil, subprocess, sys, tempfile, threading
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image
 
@@ -41,9 +43,11 @@ def find_games(root, only):
                 yield d, f
 
 
-def has_picture(d, f, root, art):
+def has_picture(d, f, root, out):
     stem = f[:-4].lower()
-    for folder in (d, os.path.join(d, 'art'), os.path.join(root, 'art')):
+    for folder in (d, os.path.join(d, 'art'), os.path.join(root, 'art'), out):
+        if not folder:
+            continue
         try:
             if any(n.lower() == stem + '.bmp' for n in os.listdir(folder)):
                 return True
@@ -116,6 +120,10 @@ def band(im, how, offset):
     return im.crop((0, y, w, y + bh))
 
 
+lock = threading.Lock()
+used = set()
+
+
 def make(a, root, d, f):
     with tempfile.TemporaryDirectory() as work:
         shots = run_game(a, d, f, work)
@@ -131,9 +139,13 @@ def make(a, root, d, f):
             if s > best_s:
                 best, best_s = im, s
         pic = band(best, a.band, a.offset)
-        out_dir = os.path.join(d, 'art') if a.art else d
+        out_dir = a.out or (os.path.join(d, 'art') if a.art else d)
         os.makedirs(out_dir, exist_ok=True)
         out = os.path.join(out_dir, f[:-4] + '.bmp')
+        with lock:
+            if a.out and out.lower() in used:
+                return f, None, 'skipped: another game of the same name already has a picture in %s' % a.out
+            used.add(out.lower())
         pic.save(out)
         return f, (out, pic), None
 
@@ -157,6 +169,7 @@ def main():
     ap.add_argument('--band', default='top', choices=['top', 'middle', 'bottom', 'full'])
     ap.add_argument('--offset', type=int)
     ap.add_argument('--art', action='store_true')
+    ap.add_argument('--out')
     ap.add_argument('--force', action='store_true')
     ap.add_argument('--sheet')
     ap.add_argument('--only')
@@ -166,9 +179,10 @@ def main():
     ap.add_argument('--timeout', type=int, default=180)
     a = ap.parse_args()
     root = os.path.abspath(a.games)
+    a.out = os.path.abspath(a.out) if a.out else None
     if not os.path.exists(a.jnext):
         sys.exit('JNext not found at %s (use --jnext)' % a.jnext)
-    todo = [(d, f) for d, f in find_games(root, a.only) if a.force or not has_picture(d, f, root, a.art)]
+    todo = [(d, f) for d, f in find_games(root, a.only) if a.force or not has_picture(d, f, root, a.out)]
     print('%d game(s) to do' % len(todo))
     made = []
     with ThreadPoolExecutor(a.j) as ex:
