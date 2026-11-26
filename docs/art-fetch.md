@@ -28,3 +28,9 @@ counter, which stops while the module sends: time it by stopwatch too). On the M
 Questions for the real Next: seconds per single-picture request; seconds per run of six; does 1152000 baud hold for these
 small chunks; what the screen does during a chunk; does the same work against bitby.monster over the real internet
 (upload art.idx and art.pak there and build with that host, port 80).
+
+## Result 1 (real Next, the Mac on the LAN, 2026-11-25)
+24 single-picture requests: 4 s (170 ms each; the wire for 2592 bytes is ~25 ms at 1152000 baud, so ~140 ms is overhead). The
+same 24 pictures as 4 runs of six: under 2 s (the clock ticks in 2 s). So the fast baud held, and a 1000-game library is ~3 minutes
+a picture at a time, in short bursts: no need to lay the pack out in runs, or for keep-alive. To find out: the same against
+bitby.monster over the internet (`arttest_web.nex`: 48 pictures, /shelf-test/art.idx and art.pak; `mkpack.py build/pack100 100`).

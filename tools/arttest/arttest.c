@@ -10,7 +10,7 @@
 #include <string.h>
 #include <z80.h>
 
-#include "at_config.h" /* AT_HOST, AT_PORT, AT_N (build.sh writes it) */
+#include "at_config.h" /* AT_HOST, AT_PORT, AT_DIR, AT_N (build.sh writes it) */
 #include "zxnet.h"
 
 #define FRAMES (*(volatile uint16_t *)23672)
@@ -41,7 +41,7 @@ static void run(uint8_t batch)
     uint8_t *body;
     for (i = 0; i < AT_N; i += batch) {
         uint16_t n = AT_N - i < batch ? AT_N - i : batch;
-        got = zxnet_fetch(AT_HOST, AT_PORT, "/art.pak", offs[i], n * PIC, buf, sizeof buf, &total, &body);
+        got = zxnet_fetch(AT_HOST, AT_PORT, AT_DIR "art.pak", offs[i], n * PIC, buf, sizeof buf, &total, &body);
         reqs++;
         if (got != n * PIC) {
             bad += n;
@@ -70,12 +70,12 @@ int main(void)
 
     intrinsic_ei();
     ZXN_NEXTREG(0x07, 3); /* 28MHz */
-    printf("art test %s %s: %s:%d\n", __DATE__, __TIME__, AT_HOST, AT_PORT);
+    printf("art test %s %s: %s:%d%s\n", __DATE__, __TIME__, AT_HOST, AT_PORT, AT_DIR);
     r = zxnet_open(0);
     if (r == ZXNET_NO_MODULE)
         fail("the module does not answer AT");
     printf("module: %s, baud %lu\n", r == ZXNET_OK ? "has an address" : "no address", (unsigned long)zxnet_baud());
-    got = zxnet_fetch(AT_HOST, AT_PORT, "/art.idx", 0, 8 + 8 * AT_N, buf, sizeof buf, &total, &body);
+    got = zxnet_fetch(AT_HOST, AT_PORT, AT_DIR "art.idx", 0, 8 + 8 * AT_N, buf, sizeof buf, &total, &body);
     if (got < 8 + 8 * AT_N || memcmp(body, "SAI1", 4))
         fail(got ? "bad index" : zxnet_why());
     printf("index: %lu bytes in the file, using %u\n", (unsigned long)total, AT_N);
