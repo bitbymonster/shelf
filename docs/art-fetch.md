@@ -57,3 +57,20 @@ interrupts off):
   2592 + `ZXNET_HEADROOM` bytes, UART/baud put back with `zxnet_close()` before launching a game.
 - Experiment 2 (`arttest_web2.nex`): the same requests with recovery and retries, by name and by IP (185.199.108.153 with the
   Host: header; DNS is a suspect for the failures), and the runs of six.
+
+## Result 3 (real Next, experiment 2, 1m34s, 2026-11-26)
+| mode | ok | requests | time | failed tries | worst request |
+|---|---|---|---|---|---|
+| by name, one picture a request | 48/48 | 48 | 24 s | 4 (all connect) | 162 frames |
+| by IP (Host: bitby.monster) | 47/48 | 48 | 56 s | 11 (all connect) | 163 frames |
+| by name, six pictures (15.5 KB) a request | 48/48 | 8 | 12 s | 2 (connect) | 159 frames |
+- The server is not the slow part: curl says 11 ms to connect and 20 ms to the last byte; Pages answers a single Range with 206 and
+  **ignores a multi-range request (200 with the whole file)**, so scattered pictures cannot be asked for in one request.
+- A failed connect costs ~3.2 s (the worst request, ~160 frames), then recovers on the retry. About 8% of tries by name. The IP made
+  it worse (19%), so DNS is not the cause; stay with the name (the IPs change anyway).
+- Costs: a successful single picture ~0.23 s; with the failures 0.5 s a picture on average (1000 pictures: ~8 min). A request of six
+  (15.5 KB): ~0.7 s when it succeeds, so ~0.12 s a picture; the whole 2.6 MB pack in 16 KB chunks is ~170 requests, ~2.7 min with
+  failures (the Candy Crisis numbers: 4 MB in 2:51).
+- So: fetch in runs (a window of six pictures) whenever two or more of the games Shelf wants are in it; singles otherwise; or the
+  whole pack. A fetch blocks Shelf for 0.2-0.7 s, a failed one for 3 s: a foreground "get art" pass with progress and a cancel key, not a
+  trickle while browsing.
