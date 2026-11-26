@@ -74,17 +74,17 @@ static void build_tiles(void)
  * Layer 2 and the tilemap each have a Y offset register (NR $17, NR $31) and both wrap at 256 lines.
  * The content is drawn in a 256-line ring and scrolled by changing those offsets. The Copper rewrites
  * registers at fixed screen lines, every frame, so the lines in between see different values:
- *    line 0   tilemap = the small header map, offset 0   header text, map rows 0-1   (lines 0-15)
- *    line 16  tilemap = the content map; both offsets = scroll                       (the content)
- *    line 208 tilemap = the header map, offset 64        footer text, map rows 2-3   (lines 16-31)
+ *    line 0   tilemap = the small header map, offset 0   header text, map rows 0-2   (lines 0-23)
+ *    line 24  tilemap = the content map; both offsets = scroll                       (the content)
+ *    line 216 tilemap = the header map, offset 72        footer text, map row 3      (lines 24-31)
  * (A second map is needed because the content map's rows are all scrolled through the content area.)
  * The coloured bars behind the header and footer text are sprites, which do not scroll at all; the
  * order USL puts the tilemap's text in front of them, and both in front of Layer 2.
  * NR $64 = 32 makes "line 0" the first row of the 320x256 area whatever the video timing is.
  * The 224 lines of the interface sit in the middle of the 256, SCR_TOP lines down, so a screen that crops
  * the top and bottom edges takes only blank margin (black sprites; the tilemap is clipped to the interface). */
-#define HEADER_H 16
-#define FOOTER_Y 208 /* relative to the top of the interface */
+#define HEADER_H 24 /* three text rows */
+#define FOOTER_Y 216 /* relative to the top of the interface: one text row */
 #define WAIT(v) (0x8000u | (v)),  /* hpos 0 */
 #define MOVE(r, x) (((r) << 8) | (x)),
 static const uint16_t copper_prog[] = {
@@ -97,7 +97,7 @@ static const uint16_t copper_prog[] = {
     MOVE(NR_TM_YSCROLL, 0)    /* word 6: patched */
     WAIT(SCR_TOP + FOOTER_Y)
     MOVE(NR_TM_MAP, TM_HDR_ADDR >> 8)
-    MOVE(NR_TM_YSCROLL, (16 - SCR_TOP - FOOTER_Y) & 255) /* footer = tilemap lines 16.. */
+    MOVE(NR_TM_YSCROLL, (HEADER_H - SCR_TOP - FOOTER_Y) & 255) /* footer = tilemap lines 24.. (map row 3) */
     WAIT(SCR_TOP + SCR_H)     /* below the interface: set up line SCR_TOP of the next frame now, as the Copper */
     MOVE(NR_TM_YSCROLL, (0 - SCR_TOP) & 255) /* only acts at its first wait, after that line has begun */
     0x81ffu                   /* wait for line 511: never */
@@ -142,7 +142,7 @@ void video_wait_frame(void)
 }
 
 /* ---- sprites ----
- * Slots 0-7: the selection frame. Slots 8-13: the header and footer bars; 14-19: the black margins above
+ * Slots 0-7: the selection frame. Slots 8-16: the header and footer bars; 17-22: the black margins above
  * and below. A higher slot is drawn in front, so the bars and margins hide the frame when the selected
  * tile has scrolled under them (the margins reach the edge of the screen, so nothing of it escapes).
  * Patterns (256 bytes, 16x16, 8 bits, sprite palette index; 0xE3 is transparent):
@@ -154,9 +154,9 @@ void video_wait_frame(void)
 #define PAT_BLACK 3
 #define PAT_LOGO 4 /* 4-6: the logo, three 16x16 pieces, 8 bits, palette entries 4 up (in bank 40, after the tiles) */
 #define SPR_FRAME 0
-#define SPR_BARS 8
-#define SPR_MARGINS 14
-#define SPR_LOGO 20
+#define SPR_BARS 8 /* 8-16: three bars for the header (two high) and one for the footer */
+#define SPR_MARGINS 17
+#define SPR_LOGO 23
 #define LOGO_OFF 3072 /* in the tile pages: a count, the colours (padded to 32 bytes), the patterns */
 #define SPR_TRANSP 0xe3
 
@@ -226,8 +226,9 @@ static void sprites_init(void)
     for (i = 0; i < 3; i++) {
         pattern_upload(PAT_LOGO + i, FAR_WIN + LOGO_OFF + 32 + i * 256);
         sprite(SPR_LOGO + i, i * 16, SCR_TOP, 0, PAT_LOGO + i, 0);
-        sprite(SPR_BARS + i, i * 128, SCR_TOP, 0, PAT_SOLID, 0x18);                  /* header: 3 x 128 px (8x wide) */
-        sprite(SPR_BARS + 3 + i, i * 128, SCR_TOP + FOOTER_Y, 0, PAT_SOLID, 0x18);   /* footer */
+        sprite(SPR_BARS + i, i * 128, SCR_TOP, 0, PAT_SOLID, 0x18);                  /* header: 3 x 128 px (8x wide), 16 high... */
+        sprite(SPR_BARS + 3 + i, i * 128, SCR_TOP + HEADER_H - 16, 0, PAT_SOLID, 0x18); /* ...and again to reach 24 */
+        sprite(SPR_BARS + 6 + i, i * 128, SCR_TOP + FOOTER_Y, 0, PAT_SOLID, 0x18);   /* footer */
         sprite(SPR_MARGINS + i, i * 128, 0, 0, PAT_BLACK, 0x18);                     /* above the header */
         sprite(SPR_MARGINS + 3 + i, i * 128, SCR_TOP + SCR_H, 0, PAT_BLACK, 0x18);   /* below the footer */
     }

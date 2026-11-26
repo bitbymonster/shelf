@@ -162,28 +162,35 @@ char *ov_put_date(char *p, uint16_t d) /* "24 Nov 2026" */
 void grp_label(char *out)
 {
     strcpy(out, "group: ");
-    strcat(out, grp_f ? gnames + (grp_f - 1) * GNAME : "all");
+    strcat(out, grp_f == GRP_NONE ? "none" : grp_f ? gnames + (grp_f - 1) * GNAME : "all");
 }
 
 /* GRAPH: the next group that has games in it, then all of them */
 void grp_next(void)
 {
-    uint8_t g = grp_f;
+    uint8_t g = grp_f, any = 0, s;
+    for (s = 0; s < GROUPS; s++)
+        any |= gcount[s] != 0;
+    if (g == GRP_NONE) {
+        grp_f = 0;
+        return;
+    }
     do
         g++;
     while (g <= GROUPS && !gcount[g - 1]);
-    grp_f = g > GROUPS ? 0 : g;
+    grp_f = g <= GROUPS ? g : any && gcount[GROUPS] ? GRP_NONE : 0; /* "none" only when some are in groups and some are not */
 }
 
 /* The dialog was kept: the game moves from one group's count to another's. */
 void grp_account(uint8_t keep)
 {
+    uint8_t s;
     if (!keep || edit_old.group == ec.group)
         return;
-    if (edit_old.group && gcount[edit_old.group - 1])
-        gcount[edit_old.group - 1]--;
-    if (ec.group)
-        gcount[ec.group - 1]++;
+    s = edit_old.group ? edit_old.group - 1 : GROUPS;
+    if (gcount[s])
+        gcount[s]--;
+    gcount[ec.group ? ec.group - 1 : GROUPS]++;
 }
 
 /* A group a new name could go in: one never used, or one nobody is in now. 0 if there is none. */
@@ -398,7 +405,8 @@ static uint8_t sane_date(uint16_t d, uint8_t min_y)
 
 void ov_bars(void)
 {
-    char buf[40], *p;
+    char buf[48], *p;
+    uint8_t n;
     tm_target(1);
     tm_clear_rect(0, 0, TM_COLS, 4);
     strcpy(buf, "sort: ");
@@ -407,12 +415,11 @@ void ov_bars(void)
         strcat(buf, " (reversed)");
     tm_text(14, 0, buf, T_BAR, 36);
     grp_label(buf); /* the group shown (GRAPH changes it) */
-    tm_text(52, 0, buf, grp_f ? T_HILITE : T_DIM, 19);
-    tm_text(72, 0, BUILD_LABEL, T_DIM, 8); /* which build this is */
+    tm_text(52, 0, buf, grp_f ? T_HILITE : T_DIM, 28);
     strcpy(buf, "find: ");
     strcat(buf, bars.filter);
     strcat(buf, "_");
-    tm_text(14, 1, buf, T_WHITE, 33); /* (the logo, a sprite, is at the left of both lines) */
+    tm_text(14, 1, buf, T_WHITE, 33); /* (the logo, a sprite, is at the left of the first two lines) */
     p = buf;
     if (bars.flen || grp_f) {
         p = ov_put_num(p, bars.view_count);
@@ -426,9 +433,11 @@ void ov_bars(void)
         tm_text(64, 1, "scanning...", T_BAR, 11);
     else if (bars.busy)
         tm_text(64, 1, "importing art...", T_BAR, 16);
+    tm_text(0, 2, BUILD_LABEL, T_DIM, 12); /* which build this is, under the logo */
+    tm_text(14, 2, "ENTER launch  EDIT edit  GRAPH group  TRUE VID sort  INV VID flip", T_DIM, 66);
+    /* the footer: where the selected game is, and how often it was played */
     if (bars.has) {
-        tm_text(2, 2, bars.title, T_WHITE, 32);
-        tm_text(2, 3, bars.dir[0] ? bars.dir : ".", T_BAR, 40);
+        tm_text(1, 3, bars.dir[0] ? bars.dir : ".", T_BAR, 44);
         p = buf;
         if (!bars.count)
             strcpy(p, "never played");
@@ -442,17 +451,9 @@ void ov_bars(void)
             }
             *p = 0;
         }
-        tm_text(44, 2, buf, T_DIM, 34);
-        if (sane_date(bars.fdate, 37)) {
-            strcpy(buf, "file ");
-            *ov_put_date(buf + 5, bars.fdate) = 0;
-            tm_text(44, 3, buf, T_DIM, 20);
-        }
-        /* where the picture came from, or why there is none (a .bmp that could not be read shows here) */
-        tm_text(62, 3, bars.pic & 1 ? "pic: chosen" : bars.pic & 2 ? (bars.pic & 4 ? "pic: .bmp" : "pic: NEX screen") :
-                       bars.bad ? (bars.pic & 4 ? "pic: .bmp unreadable" : "pic: none in NEX") :
-                       bars.pic & 4 ? "pic: waiting" : "pic: none yet", T_DIM, 18);
+        n = strlen(buf);
+        tm_text(79 - n, 3, buf, T_DIM, 34);
     } else
-        tm_text(2, 2, !bars.cur_count ? (bars.busy == 1 ? "Looking..." : "No .nex files found") : "No matches", T_WHITE, 40);
+        tm_text(1, 3, !bars.cur_count ? (bars.busy == 1 ? "Looking..." : "No .nex files found") : "No matches", T_WHITE, 40);
     tm_target(0);
 }

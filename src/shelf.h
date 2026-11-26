@@ -45,8 +45,9 @@ struct cus {
 #define gnames ((char *)0x5080)       /* GROUPS * GNAME = 156: the groups' names ("" = unused) */
 #define gnew ((char *)0x4ef0)         /* 16: a group's name being typed in the dialog */
 #define edit_old (*(struct cus *)0x5190) /* 112: the working copy as the dialog opened it */
-extern uint8_t gcount[GROUPS];       /* how many games are in each group */
-extern uint8_t grp_f;                /* the group shown: 0 = all, else 1-GROUPS */
+extern uint16_t gcount[GROUPS + 1];  /* how many games are in each group; the last: in none */
+extern uint8_t grp_f;                /* the group shown: 0 = all, 1-GROUPS, or GRP_NONE: the games in no group */
+#define GRP_NONE (GROUPS + 1)
 extern uint8_t gtyping;              /* the dialog's group field is a name being typed */
 
 #define ec (*(struct cus *)0x5120)  /* 112: the edit dialog's working copy of a customisation */
@@ -91,8 +92,8 @@ void imp_fail(void);
 
 /* the header and footer's text (draw_bars in main.c fills this in, ov_bars in ovl.c draws it) */
 struct bars {
-    const char *sortname, *filter, *title, *dir;
-    uint16_t view_count, cur_count, rd, count, fdate;
-    uint8_t rev, flen, busy, has, bad, pic; /* busy 1 scanning, 2 importing; pic bits: 1 chosen, 2 has art, 4 from a .bmp */
+    const char *sortname, *filter, *dir;
+    uint16_t view_count, cur_count, rd, count;
+    uint8_t rev, flen, busy, has; /* busy 1 scanning, 2 importing */
 };
 extern struct bars bars;

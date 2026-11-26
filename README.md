@@ -25,7 +25,7 @@ Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `
 | DELETE | remove the last filter character |
 | BREAK | clear the filter, or with none rescan the folders |
 | joystick | directions move, fire launches |
-| GRAPH | show the next group (all games, then each group that has games in it) |
+| GRAPH | show the next group: all games, each group that has games in it, then "none" (the games in no group, shown once any game is in a group), then all again |
 | EXTEND | toggle the selected game as a favourite: favourites are pinned to the top (red heart badge), then the sort order applies |
 | TRUE VIDEO | next sort order: name, last played, most played, folder, recently added (by the file's date) |
 | INV VIDEO | reverse the sort order |

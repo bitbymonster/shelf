@@ -27,7 +27,7 @@
 void video_init(void);
 void video_done(void); /* put back what video_init changed; call before handing over */
 
-/* Content scroll in pixels (the Copper applies it from line 16 down). Header and footer do not move. */
+/* Content scroll in pixels (the Copper applies it from line 24 down). Header and footer do not move. */
 void video_set_scroll(uint16_t s);
 void video_wait_frame(void);
 uint8_t video_tick(void); /* true once per video frame */
@@ -50,7 +50,7 @@ void l2_rect(uint16_t x, uint8_t y, uint16_t w, uint8_t h, uint8_t colour);
 
 void tm_clear(void);
 /* Which tilemap the tm_ calls write to: the content map (0, 32 rows, scrolls) or the header map (1, 4 rows:
- * rows 0-1 are the header, rows 2-3 the footer). */
+ * rows 0-2 are the header, row 3 the footer). */
 void tm_target(uint8_t header);
 void tm_clear_rect(uint8_t col, uint8_t row, uint8_t w, uint8_t h);
 void tm_text(uint8_t col, uint8_t row, const char *s, uint8_t group, uint8_t maxlen);

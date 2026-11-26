@@ -735,7 +735,8 @@ static void note_launch(uint32_t key)
 #define CUS_PER_PG 73 /* records of 112 bytes in a page (8176 of 8192 bytes) */
 #define SAVE_SYS 7680 /* in page PG_CUS: the system variables the interrupt table overwrites (rt_start) */
 static uint16_t cus_n;
-uint8_t gcount[GROUPS], grp_f, gtyping; /* the groups: members of each, the one shown, and the dialog's typing */
+uint16_t gcount[GROUPS + 1];
+uint8_t grp_f, gtyping; /* the groups: members of each, the one shown, and the dialog's typing */
 
 /* what attach_all and the dialog put in an entry's `spare` */
 static uint16_t cus_flags(const struct cus *c)
@@ -1184,7 +1185,7 @@ static void attach_all(void)
     struct entry *e;
     struct cus *cu;
     rank_dirs();
-    memset(gcount, 0, GROUPS);
+    memset(gcount, 0, sizeof gcount);
     memset(art_done, 0, MAX_ENTRIES / 8);
     memset(imp_bad, 0, MAX_ENTRIES / 8);
     memset(imp_redo, 0, MAX_ENTRIES / 8);
@@ -1202,8 +1203,7 @@ static void attach_all(void)
         sp = 0;
         if (cus_n && (cu = cus_find(key)) != 0)
             sp = cus_flags(cu);
-        if (SP_GROUP(sp))
-            gcount[SP_GROUP(sp) - 1]++;
+        gcount[SP_GROUP(sp) ? SP_GROUP(sp) - 1 : GROUPS]++; /* [GROUPS] counts the games in no group */
         e = ent_ptr(base_cur, i);
         e->spare = sp | (fav ? SP_FAV : 0);
         e->last = last;
@@ -1221,7 +1221,7 @@ static void rebuild_view(uint16_t keep, uint8_t resort)
     if (resort)
         sort_order();
     view_count = 0;
-    if (grp_f && !gcount[grp_f - 1])
+    if (grp_f && !gcount[grp_f == GRP_NONE ? GROUPS : grp_f - 1])
         grp_f = 0; /* nobody is left in it */
     if (!flen && !grp_f) {
         view_count = cur_count;
@@ -1236,7 +1236,7 @@ static void rebuild_view(uint16_t keep, uint8_t resort)
         for (i = 0; i < cur_count; i++) {
             e = ORD(i);
             p = ent_ptr(base_cur, e);
-            if ((!grp_f || SP_GROUP(p->spare) == grp_f) && matches(p->title))
+            if ((!grp_f || SP_GROUP(p->spare) == (grp_f == GRP_NONE ? 0 : grp_f)) && matches(p->title))
                 VIEW(view_count++) = e;
         }
     selected = 0;
@@ -1511,7 +1511,7 @@ static uint16_t imp_pick(uint16_t first_pos)
 #define GRID_COLS 4
 #define GRID_ROWS 3 /* rows that fit between the bars */
 #define VIEW_H 192 /* lines between the header and the footer */
-#define GRID_TOP (SCR_TOP + 16) /* screen line where the grid starts */
+#define GRID_TOP (SCR_TOP + 24) /* screen line where the grid starts */
 #define TILE_CHARS 18 /* text columns inside a tile: the panel is 20, a column of padding on the left */
 #define SCROLL_STEP 8 /* pixels per frame */
 
@@ -1717,15 +1717,10 @@ static void draw_bars(void)
     if (view_count) {
         ent_get(base_cur, view_at(selected), e);
         dir_long(dirs_cur, e->dir, (char *)bounce);
-        show_name(e);
         r = find_rec(e->key); /* the date of the last launch is in the history */
         bars.rd = r ? r->date : 0;
-        bars.bad = BIT_GET(imp_bad, view_at(selected)) != 0;
-        bars.title = e->title;
         bars.dir = (char *)bounce;
         bars.count = e->count;
-        bars.fdate = e->fdate;
-        bars.pic = (e->spare & SP_PIC ? 1 : 0) | (e->art != NONE16 ? 2 : 0) | (e->stime | e->sdate ? 4 : 0);
     }
     far_map(PG_OVL);
     ov_bars();
