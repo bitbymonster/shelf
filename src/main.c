@@ -788,35 +788,25 @@ static struct cus *cus_find(uint32_t key) /* in the window: use at once */
     }
 }
 
-/* shelf.cus: "SHC3", u16 count, the records. (SHC2, from before: u8 count.) */
+/* shelf.cus: "SHC4", u16 count, the groups' names, the records. */
 #define cus_io(h, write) blk_io(h, PG_CUSR, cus_n, CUS_PER_PG, sizeof(struct cus), write)
 
 static void cus_load(void)
 {
-    uint8_t h = esx_f_open("shelf.cus", ESX_MODE_R | ESX_MODE_OPEN_EXIST), hd[6], old = 1;
-    uint16_t n = 0, i;
+    uint8_t h = esx_f_open("shelf.cus", ESX_MODE_R | ESX_MODE_OPEN_EXIST), hd[6];
+    uint16_t n;
     cus_n = 0;
     if (h == 0xff)
         return;
-    if (esx_f_read(h, hd, 5) == 5 && !memcmp(hd, "SHC2", 4))
-        n = hd[4];
-    else if (!memcmp(hd, "SHC3", 4) && esx_f_read(h, hd + 5, 1) == 1)
+    if (esx_f_read(h, hd, 6) == 6 && !memcmp(hd, "SHC4", 4) && esx_f_read(h, gnames, GROUPS * GNAME) == GROUPS * GNAME) {
         n = hd[4] | (hd[5] << 8);
-    else if (!memcmp(hd, "SHC4", 4) && esx_f_read(h, hd + 5, 1) == 1) {
-        n = hd[4] | (hd[5] << 8);
-        old = esx_f_read(h, gnames, GROUPS * GNAME) != GROUPS * GNAME; /* (the records follow the names) */
-    }
-    if (n && n <= MAX_CUS) {
-        cus_n = n;
-        if (old) /* records of 111 bytes: no group */
-            for (i = 0; i < n; i++) {
-                cus_at(i)->group = 0;
-                esx_f_read(h, cus_at(i), 111);
-            }
-        else if (!cus_io(h, 0))
-            cus_n = 0;
-        if (cus_n)
-            cus_hash_build();
+        if (n && n <= MAX_CUS) {
+            cus_n = n;
+            if (!cus_io(h, 0))
+                cus_n = 0;
+            if (cus_n)
+                cus_hash_build();
+        }
     }
     esx_f_close(h);
 }

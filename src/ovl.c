@@ -117,7 +117,7 @@ void dlg_draw(uint8_t full)
             dpad(DLG_COL + 12, 16, ec.group ? gnames + (ec.group - 1) * GNAME : "(none)", ec.group ? T_WHITE : T_DIM, 31);
     }
     if (d & 32) /* the hint line: what the keys do here */
-        dpad(DLG_COL + 2, 18, f == 1 ? "LEFT/RIGHT CAPS+UP/DOWN move  K/J zoom" : "UP/DOWN field   ENTER keep   BREAK undo", T_BAR, 38);
+        dpad(DLG_COL + 2, 18, f == 1 ? "LEFT/RIGHT CAPS+UP/DOWN move  K/J zoom" : "UP/DOWN field   ENTER keep   BREAK undo", T_BAR, 39);
     dlg_dirty = 0;
 }
 
@@ -393,15 +393,10 @@ uint8_t dlg_char(uint8_t c)
         grp_commit();
         return 2;
     }
-    if (edit_field == 4) { /* typing in the group field makes a new group */
-        if (!gtyping) {
-            if (!grp_free())
-                return 0;
-            gtyping = 1;
-            gnew[0] = 0;
-            ec.group = 0;
-        }
+    if (edit_field == 4) { /* a new group's name: only once LEFT/RIGHT have come to "new" */
         n = strlen(gnew);
+        if (!gtyping)
+            return 0;
         if (n < GNAME - 1 && c >= ' ' && c < 127) {
             gnew[n] = c;
             gnew[n + 1] = 0;
@@ -419,11 +414,8 @@ uint8_t dlg_char(uint8_t c)
             dlg_rect();
         return edit_cropped;
     }
-    if (n >= LFN_SHOW || c < ' ' || c > 126)
+    if (edit_field || n >= LFN_SHOW || c < ' ' || c > 126) /* typing goes to the name only when it is the field selected */
         return 0;
-    if (edit_field)
-        dlg_dirty |= 1 | (1 << edit_field) | 32;
-    edit_field = 0;
     dlg_dirty |= 1;
     memmove(ec.name + edit_pos + 1, ec.name + edit_pos, n - edit_pos + 1);
     ec.name[edit_pos++] = c;
