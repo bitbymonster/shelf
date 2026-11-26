@@ -1288,7 +1288,9 @@ static uint16_t imp_e;
 uint8_t imp_fh = 0xff, imp_bpp, imp_topdown, imp_band, imp_ula, imp_pv, imp_ow, imp_oh, imp_cols;
 uint32_t imp_off; /* a ULA screen's place in the file: its rows are read one at a time */
 uint16_t imp_rec, imp_w, imp_h, imp_x0, imp_cw, imp_y0, imp_ch, imp_r, imp_re, imp_rows;
-uint32_t imp_stride;
+uint32_t imp_stride, imp_pendb;
+uint8_t imp_a_n, imp_a_bpp, imp_a_gl, imp_rskip, imp_rk, imp_sh;
+uint16_t imp_a_src, imp_a_ap, imp_a_cx;
 uint8_t pv_state, pv_rect, pv_rx, pv_ry, pv_rw, pv_rh; /* the dialog's preview of the whole picture (below) */
 static void imp_abort(void)
 {
@@ -1428,6 +1430,14 @@ static uint8_t imp_start(uint16_t e, uint8_t pv)
     }
     imp_r = imp_topdown ? imp_y0 : imp_h - imp_y0 - imp_ch; /* file rows to read: bottom-up files go backwards */
     imp_re = imp_r + imp_ch;
+    imp_sh = 0;
+    while ((imp_ch >> imp_sh) > 1365) /* keeps (row * output rows) within 16 bits */
+        imp_sh++;
+    imp_rskip = imp_ch / imp_oh / 4; /* a band of output gets about four of the source rows when there are many more */
+    if (!imp_rskip)
+        imp_rskip = 1;
+    imp_rk = 0;
+    imp_pendb = 0;
     memset(imp_cx, 0, imp_ow);
     {
         uint16_t sx, carry = 0;

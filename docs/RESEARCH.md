@@ -679,3 +679,13 @@ builds b1-b4: everything up to the commit before the move launches. Fix: BSS sta
 moving the header/footer text (`ov_bars`) into the overlay and the importer (`src/ovl2.c`) into a second overlay,
 page 81 (bank 40's upper half, `BANK_40_H`). Keep the NEX at two data banks (40, 41) and never include bank 5.
 A stale `build/shelf_BSS.bin` makes appmake report "CODE overlaps BSS": delete it when changing the BSS origin.
+
+## 31. Importing big pictures: where the time went
+
+Measured in JNext (emulated 28 MHz): the importer took about 70 microseconds per source pixel (~2000 T-states), the same for 8-bit and
+24-bit files, so it was the C inner loop (sdcc, three 16-bit sums through multiplied indexes per pixel), not the reads. A 1280x720 BMP took
+about 60 s, and the dialog's preview (the whole picture) as long again. Now: the adding-up is `src/ovl2.asm` (about 150-250 T-states a
+pixel; the palette is three planes of 256 so a lookup is `ld h,plane; ld l,index`), only about four source rows per output row are read
+when the picture is much bigger (the rest skipped by a seek, `imp_rskip`), only the window's columns of a row are read, and 24/32-bit
+files are read 756 bytes at a time into the palette's space. 1280x720: about 2 s for the thumbnail. Row skipping also fixes a 16-bit
+overflow in the sums for pictures over ~1000 rows. Not measured on hardware: there the SD reads (F_READ calls) will matter more.

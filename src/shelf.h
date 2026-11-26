@@ -64,7 +64,7 @@ extern uint8_t gtyping;              /* the dialog's group field is a name being
 #define imp_cx ((uint8_t *)0x4b20)        /* 72: source columns that fall in each output column */
 #define imp_out ((uint8_t *)0x4b68)       /* 72 */
 #define bounce ((uint16_t *)0x4c70)       /* 128: scratch (the ULA screen's rows, here) */
-#define IMP_PAL ((uint8_t *)0x5320)       /* importer: 768 bytes, ends at $5620 */
+#define IMP_PAL ((uint8_t *)0x5300)       /* importer: the palette as three planes of 256 (red, green, blue: ovl2.asm looks them up), ends at $5600 */
 #define IMP_ACC ((uint16_t *)0x5620)      /* importer: 72 * 3 * 2 = 432 bytes, ends at $57D0 */
 #define ART_BYTES (ART_W * ART_H)
 #define ART_MAX 1024
@@ -90,6 +90,9 @@ extern uint8_t pic_dir, pic_none; /* the file field: which way it was moved; no 
 extern uint8_t imp_fh, imp_bpp, imp_topdown, imp_band, imp_ula, imp_pv, imp_ow, imp_oh, imp_cols, art_fh;
 extern uint8_t pv_state, pv_rect, pv_rx, pv_ry, pv_rw, pv_rh; /* the importer's state, and the preview's */
 extern uint32_t imp_off, imp_stride;
+extern uint8_t imp_a_n, imp_a_bpp, imp_a_gl, imp_rskip, imp_rk, imp_sh; /* the importer's row loop, and ovl2.asm's state */
+extern uint16_t imp_a_src, imp_a_ap, imp_a_cx;
+extern uint32_t imp_pendb; /* bytes to skip before the next row is read */
 extern uint16_t imp_rec, imp_w, imp_h, imp_x0, imp_cw, imp_y0, imp_ch, imp_r, imp_re, imp_rows;
 void win_calc(uint8_t xi, uint8_t yi, uint8_t z, uint16_t *o); /* ovl.c: the window (x0, width, y0, height) of the picture */
 void imp_fail(void);
@@ -103,3 +106,5 @@ struct bars {
     uint8_t rev, flen, busy, has; /* busy 1 scanning, 2 importing */
 };
 extern struct bars bars;
+
+void imp_acc(void); /* ovl2.asm: add imp_a_n pixels (imp_a_bpp bytes each, from imp_a_src) to the accumulators */

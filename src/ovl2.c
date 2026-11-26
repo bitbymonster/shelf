@@ -21,9 +21,9 @@ static uint8_t x3(uint8_t v)
 
 static void pal_nex(uint8_t i, uint8_t b0, uint8_t b1) /* a Next palette entry: RRRGGGBB, then blue's low bit */
 {
-    IMP_PAL[i * 3 + 0] = x3(b0 >> 5);
-    IMP_PAL[i * 3 + 1] = x3((b0 >> 2) & 7);
-    IMP_PAL[i * 3 + 2] = x3(((b0 & 3) << 1) | (b1 & 1));
+    IMP_PAL[i] = x3(b0 >> 5);
+    IMP_PAL[256 + i] = x3((b0 >> 2) & 7);
+    IMP_PAL[512 + i] = x3(((b0 & 3) << 1) | (b1 & 1));
 }
 
 /* The Next's default palette: entry n is the colour RRRGGGBB = n. */
@@ -80,9 +80,9 @@ uint8_t imp_open_nex(uint32_t *off)
     if (imp_ula) { /* the 16 Spectrum colours: index = bright * 8 + colour */
         for (i = 0; i < 16; i++) {
             v = i & 8 ? 255 : 197;
-            IMP_PAL[i * 3 + 0] = i & 2 ? v : 0;
-            IMP_PAL[i * 3 + 1] = i & 4 ? v : 0;
-            IMP_PAL[i * 3 + 2] = i & 1 ? v : 0;
+            IMP_PAL[i] = i & 2 ? v : 0;
+            IMP_PAL[256 + i] = i & 4 ? v : 0;
+            IMP_PAL[512 + i] = i & 1 ? v : 0;
         }
     } else if (pal) {
         if (!pal_file(512))
@@ -155,9 +155,9 @@ uint8_t imp_open_bmp(uint32_t *offp)
             if (esx_f_read(imp_fh, b, m * 4) != m * 4)
                 return 0;
             for (k = 0; k < m; k++) {
-                IMP_PAL[(i + k) * 3 + 0] = b[k * 4 + 2];
-                IMP_PAL[(i + k) * 3 + 1] = b[k * 4 + 1];
-                IMP_PAL[(i + k) * 3 + 2] = b[k * 4];
+                IMP_PAL[i + k] = b[k * 4 + 2];
+                IMP_PAL[256 + i + k] = b[k * 4 + 1];
+                IMP_PAL[512 + i + k] = b[k * 4];
             }
         }
     }
@@ -175,9 +175,9 @@ static void imp_band_done(void)
         n = (uint16_t)imp_cx[tx] * imp_rows;
         if (!n)
             n = 1;
-        r = (IMP_ACC[(tx) * 3 + 0] / n) * 4 + 2; /* back to 8 bits */
+        r = (IMP_ACC[(tx) * 3 + 2] / n) * 4 + 2; /* back to 8 bits (the accumulators are in the order of a BMP's bytes: blue, green, red) */
         g = (IMP_ACC[(tx) * 3 + 1] / n) * 4 + 2;
-        b = (IMP_ACC[(tx) * 3 + 2] / n) * 4 + 2;
+        b = (IMP_ACC[(tx) * 3 + 0] / n) * 4 + 2;
         bay = bayer[brow & 3][tx & 3] * 2 + 1;
         r = (r * 224 + bay * 255) / 8160;
         g = (g * 224 + bay * 255) / 8160;
@@ -222,7 +222,6 @@ static uint8_t imp_step_cols(void)
 {
     uint8_t g = 72 / imp_oh, gi, ty, tx, nc, row[2], v;
     uint16_t c, y, ye = imp_y0 + imp_ch, carry, n, r, gr, b, bay, a;
-    const uint8_t *p;
     uint16_t *acc;
     memset(IMP_ACC, 0, g * imp_oh * 6);
     for (gi = 0; gi < g && imp_r + gi < imp_ow; gi++) {
@@ -235,11 +234,11 @@ static uint8_t imp_step_cols(void)
             carry = 0;
             ty = 0;
             for (y = imp_y0; y < ye; y++) {
-                p = IMP_PAL + imp_buf[(uint8_t)y] * 3;
+                v = imp_buf[(uint8_t)y];
                 acc = IMP_ACC + (gi * imp_oh + ty) * 3;
-                acc[0] += p[0] >> 2;
-                acc[1] += p[1] >> 2;
-                acc[2] += p[2] >> 2;
+                acc[2] += IMP_PAL[v] >> 2;
+                acc[1] += IMP_PAL[256 + v] >> 2;
+                acc[0] += IMP_PAL[512 + v] >> 2;
                 carry += imp_oh;
                 if (carry >= imp_ch) {
                     carry -= imp_ch;
@@ -257,9 +256,9 @@ static uint8_t imp_step_cols(void)
             if (!n)
                 n = 1;
             acc = IMP_ACC + (gi * imp_oh + ty) * 3;
-            r = (acc[0] / n) * 4 + 2;
+            r = (acc[2] / n) * 4 + 2;
             gr = (acc[1] / n) * 4 + 2;
-            b = (acc[2] / n) * 4 + 2;
+            b = (acc[0] / n) * 4 + 2;
             bay = bayer[ty & 3][tx & 3] * 2 + 1;
             r = (r * 224 + bay * 255) / 8160;
             gr = (gr * 224 + bay * 255) / 8160;
@@ -279,19 +278,31 @@ static uint8_t imp_step_cols(void)
 }
 
 /* A few source rows. Returns after reading at most IMP_ROWS_PER_STEP rows; 1 when the picture is complete (the caller finishes it:
- * that touches the window). */
+ * that touches the window). Only rows that are used are read: a band of the output (a row of it) gets about four source rows when the
+ * picture is much bigger, and the others are skipped with a seek; and only the window's columns of a row are read. The adding up
+ * of the pixels is ovl2.asm. */
 uint8_t imp_step(void)
 {
-    uint8_t k, tx, bytespp = imp_bpp >> 3;
-    uint16_t y, ty, sx, carry, len, got, px, i;
+    uint8_t k = 0, bytespp = imp_bpp >> 3;
+    uint16_t y, ty, sx, len, got, px, a, b, x1 = imp_x0 + imp_cw;
     uint32_t remaining, pixbytes;
-    const uint8_t *p;
-    uint8_t cr, cg, cb;
+    uint8_t *buf = bytespp > 1 ? IMP_PAL : imp_buf; /* 24 and 32 bits: no palette, so its 768 bytes take bigger reads */
+    uint16_t chunk = bytespp > 1 ? 756 : IMP_CHUNK; /* (a multiple of 3 and 4 bytes, and under 256 pixels) */
     if (imp_cols)
         return imp_step_cols();
-    for (k = 0; k < IMP_ROWS_PER_STEP && imp_r < imp_re; k++, imp_r++) {
-        y = imp_topdown ? imp_r : imp_h - 1 - imp_r;
-        ty = ((y - imp_y0) * imp_oh) / imp_ch;
+    while (k < IMP_ROWS_PER_STEP && imp_r < imp_re) {
+        imp_r++;
+        if (imp_rk) { /* a row nobody needs: skipped by the next seek */
+            imp_rk--;
+            imp_pendb += imp_stride;
+            continue;
+        }
+        imp_rk = imp_rskip - 1;
+        k++;
+        y = imp_topdown ? imp_r - 1 : imp_h - imp_r;
+        ty = (((y - imp_y0) >> imp_sh) * imp_oh) / (imp_ch >> imp_sh);
+        if (ty >= imp_oh)
+            ty = imp_oh - 1;
         if (ty != imp_band) {
             if (imp_band != 0xff)
                 imp_band_done();
@@ -301,11 +312,23 @@ uint8_t imp_step(void)
         remaining = imp_stride;
         pixbytes = (uint32_t)imp_w * bytespp;
         sx = 0;
-        carry = 0;
-        tx = 0;
-        while (remaining) {
-            len = imp_ula ? 256 : remaining > IMP_CHUNK ? IMP_CHUNK : (uint16_t)remaining;
-            got = imp_ula ? (ula_row((uint8_t)y) ? 256 : 0) : esx_f_read(imp_fh, imp_buf, len);
+        if (!imp_ula) { /* rows skipped, the end of the last row, and the columns left of the window: one seek */
+            if (imp_x0) {
+                remaining -= (uint32_t)imp_x0 * bytespp;
+                pixbytes -= (uint32_t)imp_x0 * bytespp;
+                sx = imp_x0;
+            }
+            if (imp_pendb || imp_x0)
+                esx_f_seek(imp_fh, imp_pendb + (uint32_t)imp_x0 * bytespp, ESX_SEEK_FWD);
+            imp_pendb = 0;
+        }
+        imp_a_ap = (uint16_t)IMP_ACC - 6; /* (the first pixel moves it on to the first output column) */
+        imp_a_cx = (uint16_t)imp_cx;
+        imp_a_gl = 0;
+        imp_a_bpp = bytespp;
+        while (remaining && sx < x1) {
+            len = imp_ula ? 256 : remaining > chunk ? chunk : (uint16_t)remaining;
+            got = imp_ula ? (ula_row((uint8_t)y) ? 256 : 0) : esx_f_read(imp_fh, buf, len);
             if (got != len) {
                 imp_fail();
                 return 0;
@@ -313,32 +336,17 @@ uint8_t imp_step(void)
             remaining -= len;
             px = pixbytes ? (pixbytes > len ? len : (uint16_t)pixbytes) / bytespp : 0;
             pixbytes -= (uint32_t)px * bytespp;
-            p = imp_buf;
-            for (i = 0; i < px; i++, sx++) {
-                if (sx < imp_x0 || sx >= imp_x0 + imp_cw) { /* outside the window */
-                    p += bytespp;
-                    continue;
-                }
-                if (bytespp == 1) {
-                    cr = IMP_PAL[(*p) * 3 + 0];
-                    cg = IMP_PAL[(*p) * 3 + 1];
-                    cb = IMP_PAL[(*p) * 3 + 2];
-                } else {
-                    cb = p[0];
-                    cg = p[1];
-                    cr = p[2];
-                }
-                p += bytespp;
-                IMP_ACC[(tx) * 3 + 0] += cr >> 2;
-                IMP_ACC[(tx) * 3 + 1] += cg >> 2;
-                IMP_ACC[(tx) * 3 + 2] += cb >> 2;
-                carry += imp_ow;
-                if (carry >= imp_cw) {
-                    carry -= imp_cw;
-                    tx++;
-                }
+            a = sx > imp_x0 ? sx : imp_x0; /* the part of this chunk that is in the window */
+            b = sx + px < x1 ? sx + px : x1;
+            if (b > a) {
+                imp_a_src = (uint16_t)buf + (a - sx) * bytespp;
+                imp_a_n = (uint8_t)(b - a);
+                imp_acc();
             }
+            sx += px;
         }
+        if (!imp_ula)
+            imp_pendb = remaining; /* the rest of the row: skipped over with the next seek */
     }
     if (imp_r >= imp_re) {
         if (imp_band != 0xff)
@@ -347,5 +355,3 @@ uint8_t imp_step(void)
     }
     return 0;
 }
-
-

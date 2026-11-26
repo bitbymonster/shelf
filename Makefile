@@ -14,8 +14,8 @@ build/version.h: FORCE | build
 	tools/version.sh $@
 FORCE:
 
-build/shelf.nex: build/version.h src/video.c src/video.h src/font8x8.h src/far.c src/far.h src/ovl.c src/ovl2.c src/shelf.h src/isr.asm src/tiles.asm src/main.c | build
-	$(Z88DK)/bin/zcc $(SHELF_FLAGS) -Ibuild -m src/main.c src/video.c src/far.c src/ovl.c src/ovl2.c src/isr.asm src/tiles.asm -o build/shelf -create-app
+build/shelf.nex: build/version.h src/video.c src/video.h src/font8x8.h src/far.c src/far.h src/ovl.c src/ovl2.c src/ovl2.asm src/shelf.h src/isr.asm src/tiles.asm src/main.c | build
+	$(Z88DK)/bin/zcc $(SHELF_FLAGS) -Ibuild -m src/main.c src/video.c src/far.c src/ovl.c src/ovl2.c src/ovl2.asm src/isr.asm src/tiles.asm -o build/shelf -create-app
 
 build:
 	mkdir -p build
