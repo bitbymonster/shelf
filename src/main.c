@@ -2022,14 +2022,14 @@ static uint8_t scan_same(void)
 }
 
 /* The rescan has finished: swap it in if it differs from the cache, keeping the same item selected. */
-static void finish_scan(void)
+static uint8_t finish_scan(void) /* 1 if the list changed (the screen needs drawing again) */
 {
     uint16_t i, keep = NONE16;
     uint32_t key = 0;
     uint8_t had = view_count != 0, t;
     uint8_t o;
     if (scan_same())
-        return;
+        return 0;
     if (had)
         key = ent_ptr(base_cur, view_at(selected))->key;
     imp_abort(); /* it indexes into cur */
@@ -2054,6 +2054,7 @@ static void finish_scan(void)
             selected = i;
             break;
         }
+    return 1;
 }
 
 static void launch(void)
@@ -2439,8 +2440,10 @@ void main(void)
         if (scanning) {
             scan_step();
             if (!scanning) {
-                finish_scan();
-                draw_all();
+                if (finish_scan())
+                    draw_all();
+                else
+                    draw_bars(); /* nothing changed: only the header's "scanning..." goes */
             }
         }
         pressed = take_keys(); /* keys that went down since last time */
