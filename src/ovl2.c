@@ -26,11 +26,35 @@ static void pal_nex(uint8_t i, uint8_t b0, uint8_t b1) /* a Next palette entry: 
     IMP_PAL[i * 3 + 2] = x3(((b0 & 3) << 1) | (b1 & 1));
 }
 
+/* The Next's default palette: entry n is the colour RRRGGGBB = n. */
+static void pal_default(void)
+{
+    uint16_t k = 0;
+    do
+        pal_nex(k, k, k & 3 ? 1 : 0);
+    while (++k < 256);
+}
+
+/* 256 palette entries of two bytes each (RRRGGGBB, then blue's low bit) from `at` in the file. */
+static uint8_t pal_file(uint32_t at)
+{
+    uint8_t *b = imp_buf, i;
+    uint16_t k, m;
+    esx_f_seek(imp_fh, at, ESX_SEEK_SET);
+    for (k = 0; k < 256; k += 120) {
+        m = 256 - k > 120 ? 120 : 256 - k;
+        if (esx_f_read(imp_fh, b, m * 2) != m * 2)
+            return 0;
+        for (i = 0; i < m; i++)
+            pal_nex(k + i, b[i * 2], b[i * 2 + 1]);
+    }
+    return 1;
+}
+
 /* The NEX's loading screen: sets up the picture's size and place, and the palette. */
 uint8_t imp_open_nex(uint32_t *off)
 {
     uint8_t *b = imp_buf, f, i, v, pal;
-    uint16_t k, m;
     if (esx_f_read(imp_fh, b, 16) != 16 || memcmp(b, "Next", 4))
         return 0;
     f = b[10];
@@ -61,20 +85,34 @@ uint8_t imp_open_nex(uint32_t *off)
             IMP_PAL[i * 3 + 2] = i & 1 ? v : 0;
         }
     } else if (pal) {
-        esx_f_seek(imp_fh, 512, ESX_SEEK_SET);
-        for (k = 0; k < 256; k += 120) {
-            m = 256 - k > 120 ? 120 : 256 - k;
-            if (esx_f_read(imp_fh, b, m * 2) != m * 2)
-                return 0;
-            for (i = 0; i < m; i++)
-                pal_nex(k + i, b[i * 2], b[i * 2 + 1]);
-        }
-    } else { /* no palette in the file: the default one */
-        k = 0;
-        do
-            pal_nex(k, k, k & 3 ? 1 : 0);
-        while (++k < 256);
-    }
+        if (!pal_file(512))
+            return 0;
+    } else /* no palette in the file: the default one */
+        pal_default();
+    return 1;
+}
+
+/* A .sl2, the Layer 2 screenshot of the NMI menu: 256x192 pixels, a row at a time, 8 bits each. By its size: 49152 bytes is just the
+ * pixels (the default palette); a +3DOS header (128 bytes, "PLUS3DOS") may come first and 512 bytes of palette (as in a NEX) last. */
+uint8_t imp_open_sl2(uint32_t *offp)
+{
+    struct esx_stat st;
+    uint32_t off = 0;
+    imp_ula = 0;
+    if (esx_f_fstat(imp_fh, &st) || esx_f_read(imp_fh, imp_buf, 8) != 8)
+        return 0;
+    if (!memcmp(imp_buf, "PLUS3DOS", 8))
+        off = 128;
+    if (st.size < off + 49152UL)
+        return 0;
+    imp_w = 256;
+    imp_h = 192;
+    imp_bpp = 8;
+    imp_stride = 256;
+    imp_topdown = 1;
+    if (st.size >= off + 49152UL + 512 ? !pal_file(off + 49152UL) : (pal_default(), 0))
+        return 0;
+    *offp = off;
     return 1;
 }
 

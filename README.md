@@ -79,6 +79,11 @@ A game's picture is the first of these that exists:
    also build a whole `shelf.art` on a PC from the same screens.
 4. Otherwise a coloured tile.
 
+**`.sl2` files** (what the NMI menu saves for a Layer 2 screenshot) work like `.bmp` files, with the same names and places
+(beside the game, an `art` folder); where both exist for a game, the `.bmp` is used. Shelf reads a 256x192 `.sl2` by its size:
+49152 bytes of pixels, with the default palette; or with a 128-byte +3DOS header in front, and/or 512 bytes of palette after
+(as in a NEX). Other shapes (320x256, 640x256) are not read. The "File" field of EDIT offers them too.
+
 **Making pictures on a PC from screenshots:** `tools/shotart.py GAMES_DIR` runs each game that has no picture in
 JNext (headless, quicker than real time), takes screenshots at a few moments, keeps the most colourful, cuts away the
 border and writes an 8-bit `Game Name.bmp` in the Next palette beside the game (into `art/` with `--art`, or all into

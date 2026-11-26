@@ -256,6 +256,7 @@ static void add_dir(const char *parent, const char *name, uint8_t depth, const c
 void camel(char *d, const char *s, uint8_t n); /* ovl.c */
 uint8_t imp_open_nex(uint32_t *off);
 uint8_t imp_open_bmp(uint32_t *offp);
+uint8_t imp_open_sl2(uint32_t *offp);
 uint8_t imp_step(void);
 void dlg_rect(void);
 void ov_bars(void);
@@ -287,6 +288,7 @@ static void add_entry(uint16_t d, const char *dpath, const char *lfn, const char
  * be listed before its game; a hash of the name keeps the search cheap. */
 #define ART_FLAG 0x8000u /* in an entry's sdate: its picture is in an art folder, not beside it (years past 2087 do not occur) */
 static uint16_t pair_dir = NONE16; /* only entries of this folder; NONE16 = any */
+static uint8_t scan_phase, scan_sl2;
 static uint16_t pair_flag;
 static void pair_one(uint16_t first)
 {
@@ -296,8 +298,14 @@ static void pair_one(uint16_t first)
     const uint8_t *tp = (const uint8_t *)sfn + strlen(sfn) + 1; /* time, date */
     uint16_t hs, j;
     struct entry *e;
-    if ((ebuf[0] & ESX_DIR_A_DIR) || !ends_with(lfn, "bmp"))
+    uint8_t sl2 = ends_with(lfn, "sl2");
+    if ((ebuf[0] & ESX_DIR_A_DIR) || (!sl2 && !ends_with(lfn, "bmp")))
         return;
+    if (sl2 != (scan_phase == 2)) { /* phase 1 pairs the .bmp files, phase 2 the .sl2 files of the games still without */
+        if (sl2)
+            scan_sl2 = 1;
+        return;
+    }
     camel_in(stem, lfn, strlen(lfn) - 4);
     hs = hash16(stem);
     for (j = first; j < nxt_count; j++) {
@@ -314,7 +322,7 @@ static void pair_one(uint16_t first)
  * a folder of a thousand games never holds the main loop for more than a moment. The directory handle
  * stays open between steps (scan_h). Phase 0 reads the folder, phase 1 reads it again for the .bmp files. */
 #define SCAN_BATCH 12
-static uint8_t scan_h = 0xff, scan_phase, scan_depth, scan_bmps;
+static uint8_t scan_h = 0xff, scan_depth, scan_bmps;
 static uint16_t scan_first;
 
 static void scan_abort(void)
@@ -386,7 +394,7 @@ static void scan_step(void)
             if (*q == '/')
                 scan_depth++;
         scan_first = nxt_count;
-        scan_bmps = 0;
+        scan_bmps = scan_sl2 = 0;
         scan_phase = 0;
         pair_dir = NONE16;
         pair_flag = 0;
@@ -414,8 +422,8 @@ static void scan_step(void)
         if (esx_f_readdir(scan_h, ebuf) <= 0) { /* end of the folder */
             esx_f_closedir(scan_h);
             scan_h = 0xff;
-            if (scan_phase == 0 && scan_bmps && nxt_count > scan_first) {
-                scan_phase = 1;
+            if ((scan_phase == 0 && scan_bmps && nxt_count > scan_first) || (scan_phase == 1 && scan_sl2)) {
+                scan_phase++; /* the folder is read again: for its .bmp files, then for .sl2 files */
                 scan_h = esx_f_opendir_ex(scan_path, OPENDIR_LFN_AND_SHORT);
             }
             if (scan_h == 0xff)
@@ -433,7 +441,7 @@ static void scan_step(void)
                 add_dir(scan_path, sfn, scan_depth + 1, lfn);
             else if (nxt_count < MAX_ENTRIES && ends_with(lfn, "nex") && strcasecmp(sfn, "shelf.nex"))
                 add_entry(scan_pos, scan_path, lfn, sfn);
-            else if (ends_with(lfn, "bmp"))
+            else if (ends_with(lfn, "bmp") || ends_with(lfn, "sl2"))
                 scan_bmps = 1;
         }
     }
@@ -1251,7 +1259,7 @@ static uint16_t selected_entry(void)
  * A game's picture comes from, in this order: a .bmp beside it, a .bmp in an art folder (its own, or the
  * top one; the scan pairs them and marks the stamp with ART_FLAG), or the loading screen inside the
  * NEX itself (Layer 2 256x192, ULA or LoRes; the screens are at fixed places in the file). */
-static uint8_t imp_active, imp_new, imp_nex;
+static uint8_t imp_active, imp_new, imp_nex, imp_sl2;
 static uint16_t imp_e;
 uint8_t imp_fh = 0xff, imp_bpp, imp_topdown, imp_band, imp_ula, imp_pv, imp_ow, imp_oh;
 uint32_t imp_off; /* a ULA screen's place in the file: its rows are read one at a time */
@@ -1281,7 +1289,7 @@ void imp_fail(void)
 
 /* The 8.3 name of the .bmp beside a game: the folder is read for it, since a long name's short form
  * cannot be worked out. Only done when a picture is about to be imported. */
-static uint8_t find_sidecar(const char *dirpath, const char *title, char *out)
+static uint8_t find_sidecar(const char *dirpath, const char *title, char *out, const char *ext)
 {
     uint8_t h = esx_f_opendir_ex(dirpath, OPENDIR_LFN_AND_SHORT), found = 0;
     char *stem = sbuf;
@@ -1289,7 +1297,7 @@ static uint8_t find_sidecar(const char *dirpath, const char *title, char *out)
         return 0;
     while (!found && esx_f_readdir(h, ebuf) > 0) {
         const char *lfn = (const char *)ebuf + 1;
-        if (!(ebuf[0] & ESX_DIR_A_DIR) && ends_with(lfn, "bmp")) {
+        if (!(ebuf[0] & ESX_DIR_A_DIR) && ends_with(lfn, ext)) {
             camel_in(stem, lfn, strlen(lfn) - 4);
             if (!strcasecmp(stem, title)) {
                 strcpy(out, lfn + strlen(lfn) + 1);
@@ -1320,7 +1328,7 @@ static uint8_t find_pic(char *out)
             else
                 strcpy(c, "art");
         }
-        if (find_sidecar(c, imp_ent.title, sfn)) {
+        if (find_sidecar(c, imp_ent.title, sfn, "bmp") || find_sidecar(c, imp_ent.title, sfn, "sl2")) { /* (a .bmp first) */
             out[0] = 0;
             if (strcmp(c, ".")) {
                 strcpy(out, c);
@@ -1367,7 +1375,8 @@ static uint8_t imp_start(uint16_t e, uint8_t pv)
     }
     imp_active = 1;
     far_map(PG_OVL2);
-    if (!(imp_nex ? imp_open_nex(&off) : imp_open_bmp(&off))) {
+    imp_sl2 = !imp_nex && ends_with(path, "sl2");
+    if (!(imp_nex ? imp_open_nex(&off) : imp_sl2 ? imp_open_sl2(&off) : imp_open_bmp(&off))) {
         imp_fail();
         return 0;
     }
@@ -2099,7 +2108,7 @@ static void pic_dir_scan(const char *dp)
         return;
     while (pic_n < PIC_MAX && esx_f_readdir(h, ebuf) > 0) {
         lfn = (const char *)ebuf + 1;
-        if ((ebuf[0] & ESX_DIR_A_DIR) || lfn[0] == '.' || !ends_with(lfn, "bmp"))
+        if ((ebuf[0] & ESX_DIR_A_DIR) || lfn[0] == '.' || (!ends_with(lfn, "bmp") && !ends_with(lfn, "sl2")))
             continue;
         sfn = lfn + strlen(lfn) + 1;
         pp[0] = 0;
