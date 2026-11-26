@@ -5,16 +5,19 @@
 
 For every .nex under GAMES_DIR that has no picture yet, runs it headless in JNext (with the game's own
 folder as the SD card, so it can load its data), takes screenshots at a few moments, keeps the most colourful one,
-cuts away the border, cuts a 2:1 band out of it (the shape Shelf's thumbnails are) and writes `Game Name.bmp` (8 bits a pixel, in the
+cuts away the border and writes `Game Name.bmp` (8 bits a pixel, in the
 Next's default palette, so Shelf has the least to do) beside
 the game. Shelf imports that file the next time it scans (README: Thumbnails).
 
     --frames 600,1500,3000   when to take screenshots (video frames; headless JNext runs faster than real time)
     --keys enter@400         key presses to get past a title screen: KEY@FRAME[,KEY@FRAME...] (JNext key names:
                              enter, space, a, ext:down ...); each is held for 6 frames
-    --band top|middle|bottom|full   which 2:1 band of the screen to keep (default top: titles are usually there);
-                             full keeps the whole screen (Shelf then takes the top band itself)
-    --offset N               with --band: start the band N pixels down instead (in 256x192 screen pixels)
+    --small                  make Shelf's own size instead: a 2:1 band scaled to 72x36 (3 KB, nothing left to choose)
+    --band top|middle|bottom   with --small, which band of the screen (default top: titles are usually there)
+    --offset N               with --small: start the band N pixels down instead (in 256x192 screen pixels)
+
+Without --small the whole screen is kept (256x192, or 320x256), so that Shelf's EDIT dialog can still slide its crop
+window over it (and whatever zoom comes later); Shelf takes the top band until then.
     --art                    write to an `art` folder in the game's folder instead of beside the game
     --out DIR                write every picture into the one folder DIR (copy it to the card as `art`, beside shelf.nex);
                              two games with the same file name share one picture, so the second is skipped
@@ -139,7 +142,10 @@ def make(a, root, d, f):
             s = score(im)
             if s > best_s:
                 best, best_s = im, s
-        pic = band(best, a.band, a.offset)
+        if a.small:
+            pic = band(best, a.band, a.offset).resize((72, 36), Image.LANCZOS)
+        else:
+            pic = best
         out_dir = a.out or (os.path.join(d, 'art') if a.art else d)
         os.makedirs(out_dir, exist_ok=True)
         out = os.path.join(out_dir, f[:-4] + '.bmp')
@@ -147,7 +153,7 @@ def make(a, root, d, f):
             if a.out and out.lower() in used:
                 return f, None, 'skipped: another game of the same name already has a picture in %s' % a.out
             used.add(out.lower())
-        to_next(pic).save(out)
+        to_next(pic, a.small).save(out)
         return f, (out, pic), None
 
 
@@ -161,9 +167,9 @@ def next_palette():
     return pal
 
 
-def to_next(im):
+def to_next(im, dither=False):
     """8 bits a pixel with the Next's palette: exact for what JNext shows, and the least work for Shelf to import."""
-    return im.convert('RGB').quantize(palette=next_palette(), dither=Image.Dither.NONE)
+    return im.convert('RGB').quantize(palette=next_palette(), dither=Image.Dither.FLOYDSTEINBERG if dither else Image.Dither.NONE)
 
 
 def sheet(pics, path):
@@ -182,7 +188,8 @@ def main():
     ap.add_argument('games')
     ap.add_argument('--frames', default='600,1500,3000')
     ap.add_argument('--keys', default='')
-    ap.add_argument('--band', default='top', choices=['top', 'middle', 'bottom', 'full'])
+    ap.add_argument('--small', action='store_true')
+    ap.add_argument('--band', default='top', choices=['top', 'middle', 'bottom'])
     ap.add_argument('--offset', type=int)
     ap.add_argument('--art', action='store_true')
     ap.add_argument('--out')
