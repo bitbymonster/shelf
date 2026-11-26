@@ -670,3 +670,12 @@ so they never showed as games. (The picture pairing pass did not skip them, but 
 - The group logic (cycling, the dialog's field, making a name) is in the overlay and touches only main memory. `entry_key`,
   `put_num` and `put_date` moved to the overlay too, for the room (resident program now ends at $DF0C).
 - The header lost its hint line ("TRUE/INV: sort  EXTEND: fav") for the group and the build label.
+
+## 30. Variables in bank 5 break launching (hardware only)
+
+Moving the BSS to $4CF0 (CRT_ORG_BSS) made the NEX carry bank 5 (66048 -> 82432 bytes). On a real Next every
+launch then ended in a reset to the ROM menus after the screen cleared; JNext never showed it. Bisected with
+builds b1-b4: everything up to the commit before the move launches. Fix: BSS stays after the code; room made by
+moving the header/footer text (`ov_bars`) into the overlay and the importer (`src/ovl2.c`) into a second overlay,
+page 81 (bank 40's upper half, `BANK_40_H`). Keep the NEX at two data banks (40, 41) and never include bank 5.
+A stale `build/shelf_BSS.bin` makes appmake report "CODE overlaps BSS": delete it when changing the BSS origin.
