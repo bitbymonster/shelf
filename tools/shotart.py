@@ -5,7 +5,8 @@
 
 For every .nex under GAMES_DIR that has no picture yet, runs it headless in JNext (with the game's own
 folder as the SD card, so it can load its data), takes screenshots at a few moments, keeps the most colourful one,
-cuts away the border, cuts a 2:1 band out of it (the shape Shelf's thumbnails are) and writes `Game Name.bmp` beside
+cuts away the border, cuts a 2:1 band out of it (the shape Shelf's thumbnails are) and writes `Game Name.bmp` (8 bits a pixel, in the
+Next's default palette, so Shelf has the least to do) beside
 the game. Shelf imports that file the next time it scans (README: Thumbnails).
 
     --frames 600,1500,3000   when to take screenshots (video frames; headless JNext runs faster than real time)
@@ -146,8 +147,23 @@ def make(a, root, d, f):
             if a.out and out.lower() in used:
                 return f, None, 'skipped: another game of the same name already has a picture in %s' % a.out
             used.add(out.lower())
-        pic.save(out)
+        to_next(pic).save(out)
         return f, (out, pic), None
+
+
+def next_palette():
+    """The Next's default palette as a Pillow palette image: entry n is the colour RRRGGGBB = n."""
+    flat = []
+    for n in range(256):
+        flat += [(n >> 5) * 255 // 7, ((n >> 2) & 7) * 255 // 7, (n & 3) * 255 // 3]
+    pal = Image.new('P', (1, 1))
+    pal.putpalette(flat)
+    return pal
+
+
+def to_next(im):
+    """8 bits a pixel with the Next's palette: exact for what JNext shows, and the least work for Shelf to import."""
+    return im.convert('RGB').quantize(palette=next_palette(), dither=Image.Dither.NONE)
 
 
 def sheet(pics, path):
