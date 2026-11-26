@@ -118,13 +118,15 @@ static void copper_start(void)
     ZXN_WRITE_REG(NR_COPPER_CTRL, 0xc0); /* run from 0, restart every frame */
 }
 
+uint8_t tm_dy = 2; /* the tilemap (text) sits this many pixels lower than Layer 2 (the panels): the tiles' text is not on their top edge */
+
 void video_set_scroll(uint16_t s)
 {
     uint8_t off = (uint8_t)(s - SCR_TOP - HEADER_H);
     ZXN_WRITE_REG(NR_COPPER_ADDR, COPPER_PATCH_A);
     ZXN_WRITE_REG(NR_COPPER_DATA, off);
     ZXN_WRITE_REG(NR_COPPER_ADDR, COPPER_PATCH_B);
-    ZXN_WRITE_REG(NR_COPPER_DATA, off);
+    ZXN_WRITE_REG(NR_COPPER_DATA, off - tm_dy);
 }
 
 static uint16_t raster_line(void)

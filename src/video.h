@@ -28,6 +28,7 @@ void video_init(void);
 void video_done(void); /* put back what video_init changed; call before handing over */
 
 /* Content scroll in pixels (the Copper applies it from line 24 down). Header and footer do not move. */
+extern uint8_t tm_dy; /* the text's drop below the panels, in pixels (the edit dialog sets it to 0) */
 void video_set_scroll(uint16_t s);
 void video_wait_frame(void);
 uint8_t video_tick(void); /* true once per video frame */

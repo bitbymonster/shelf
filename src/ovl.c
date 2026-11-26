@@ -107,7 +107,7 @@ void dlg_draw(uint8_t full)
         }
     }
     if (d & 16) { /* group: one of the groups, none, or a new name typed */
-        dtext(DLG_COL + 2, 16, "Group", f == 4 ? T_HILITE : T_DIM);
+        dtext(DLG_COL + 2, 16, "Tag", f == 4 ? T_HILITE : T_DIM);
         l2_box(DLG_X + 45, DLG_TOP(126), 126, 11, f == 4 ? 0xff : 0x92, 0);
         if (gtyping) {
             dpad(DLG_COL + 12, 16, gnew, T_WHITE, 31);
@@ -163,7 +163,7 @@ char *ov_put_date(char *p, uint16_t d) /* "24 Nov 2026" */
 /* ---- groups ---- */
 void grp_label(char *out)
 {
-    strcpy(out, "group: ");
+    strcpy(out, "tag: ");
     strcat(out, grp_f == GRP_NONE ? "none" : grp_f ? gnames + (grp_f - 1) * GNAME : "all");
 }
 
@@ -497,10 +497,10 @@ void ov_bars(void)
     else if (bars.busy)
         tm_text(64, 1, "importing art...", T_BAR, 16);
     tm_text(0, 2, BUILD_LABEL, T_DIM, 12); /* which build this is, under the logo */
-    tm_text(14, 2, "ENTER launch  EDIT edit  GRAPH group  TRUE VID sort  INV VID flip", T_DIM, 66);
+    tm_text(14, 2, "ENTER launch  EDIT edit  GRAPH tag  TRUE VID sort  INV VID flip", T_DIM, 66);
     /* the footer: where the selected game is, and how often it was played */
     if (bars.has) {
-        tm_text(1, 3, bars.dir[0] ? bars.dir : ".", T_BAR, 44);
+        tm_text(0, 3, bars.dir[0] ? bars.dir : ".", T_BAR, 44);
         p = buf;
         if (!bars.count)
             strcpy(p, "never played");
@@ -515,8 +515,8 @@ void ov_bars(void)
             *p = 0;
         }
         n = strlen(buf);
-        tm_text(79 - n, 3, buf, T_DIM, 34);
+        tm_text(80 - n, 3, buf, T_DIM, 34);
     } else
-        tm_text(1, 3, !bars.cur_count ? (bars.busy == 1 ? "Looking..." : "No .nex files found") : "No matches", T_WHITE, 40);
+        tm_text(0, 3, !bars.cur_count ? (bars.busy == 1 ? "Looking..." : "No .nex files found") : "No matches", T_WHITE, 40);
     tm_target(0);
 }

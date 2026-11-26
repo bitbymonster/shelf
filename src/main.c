@@ -268,9 +268,11 @@ static void camel_in(char *d, const char *s, uint8_t n)
     camel(d, s, n);
 }
 
+static uint16_t scan_first; /* the first entry of the folder being scanned */
 static void add_entry(uint16_t d, const char *dpath, const char *lfn, const char *sfn)
 {
     size_t n = strlen(lfn) - 4;
+    uint16_t j;
     memset(&ne, 0, sizeof ne);
     camel_in(ne.title, lfn, n);
     memcpy(ne.file, sfn, strlen(sfn) - 4); /* without ".NEX" */
@@ -278,6 +280,9 @@ static void add_entry(uint16_t d, const char *dpath, const char *lfn, const char
     ne.dir = d;
     ne.art = NONE16;
     ne.key = entry_key(d ? dpath : "", sfn);
+    for (j = scan_first; j < nxt_count; j++) /* the same file listed twice is one game (the key is its folder and file) */
+        if (ent_ptr(base_nxt, j)->key == ne.key)
+            return;
     ne.h16 = hash16(ne.title);
     memcpy(ent_ptr(base_nxt, nxt_count), &ne, sizeof ne);
     nxt_count++;
@@ -323,7 +328,6 @@ static void pair_one(uint16_t first)
  * stays open between steps (scan_h). Phase 0 reads the folder, phase 1 reads it again for the .bmp files. */
 #define SCAN_BATCH 12
 static uint8_t scan_h = 0xff, scan_depth, scan_bmps;
-static uint16_t scan_first;
 
 static void scan_abort(void)
 {
@@ -2256,6 +2260,7 @@ static void edit_begin(void)
     BIT_CLR(art_done, edit_e); /* the picture is read for the dialog */
     tgt_show = 0;              /* no selection frame over it */
     edit_on = 1;
+    tm_dy = 0; /* the dialog's text sits where its boxes want it */
     edit_load();
     ovl_draw(1);
 }
@@ -2284,6 +2289,7 @@ static void edit_end(uint8_t keep)
         imp_abort();
     imp_pv = 0;
     edit_on = 0;
+    tm_dy = 2;
     if (keep)
         rebuild_view(edit_e, 0); /* its group may have changed what is shown */
     draw_all(); /* the grid again, and the frame */
