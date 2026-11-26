@@ -92,25 +92,33 @@ uint8_t imp_open_nex(uint32_t *off)
     return 1;
 }
 
-/* A .sl2, the Layer 2 screenshot of the NMI menu: 256x192 pixels, a row at a time, 8 bits each. By its size: 49152 bytes is just the
- * pixels (the default palette); a +3DOS header (128 bytes, "PLUS3DOS") may come first and 512 bytes of palette (as in a NEX) last. */
+/* A .sl2, the Layer 2 screenshot of the NMI menu: 8 bits a pixel, 256x192 a row at a time or 320x256 a column at a time. By its size:
+ * 49152 or 81920 bytes is just the pixels (the default palette); a +3DOS header (128 bytes, "PLUS3DOS") may come first and 512 bytes
+ * of palette (as in a NEX) last. */
 uint8_t imp_open_sl2(uint32_t *offp)
 {
     struct esx_stat st;
-    uint32_t off = 0;
+    uint32_t off = 0, px;
     imp_ula = 0;
     if (esx_f_fstat(imp_fh, &st) || esx_f_read(imp_fh, imp_buf, 8) != 8)
         return 0;
     if (!memcmp(imp_buf, "PLUS3DOS", 8))
         off = 128;
-    if (st.size < off + 49152UL)
-        return 0;
-    imp_w = 256;
-    imp_h = 192;
     imp_bpp = 8;
-    imp_stride = 256;
     imp_topdown = 1;
-    if (st.size >= off + 49152UL + 512 ? !pal_file(off + 49152UL) : (pal_default(), 0))
+    if (st.size >= off + 81920UL) { /* 320x256 (the NMI menu saves the mode that was on screen): a column at a time */
+        imp_w = 320;
+        imp_h = 256;
+        imp_cols = 1;
+        px = 81920UL;
+    } else if (st.size >= off + 49152UL) {
+        imp_w = 256;
+        imp_h = 192;
+        imp_stride = 256;
+        px = 49152UL;
+    } else
+        return 0;
+    if (st.size >= off + px + 512 ? !pal_file(off + px) : (pal_default(), 0))
         return 0;
     *offp = off;
     return 1;
@@ -207,6 +215,69 @@ static uint8_t ula_row(uint8_t y)
     return 1;
 }
 
+/* A picture stored in columns (a 320x256 .sl2): a group of output columns per call (as many as fit the accumulators: 2 of 36 rows, 1 of 48).
+ * Each output column takes the source columns imp_cx[tx] says, which follow each other in the file; all rows of the window are
+ * added up at once. Returns 1 when the picture is complete. */
+static uint8_t imp_step_cols(void)
+{
+    uint8_t g = 72 / imp_oh, gi, ty, tx, nc, row[2], v;
+    uint16_t c, y, ye = imp_y0 + imp_ch, carry, n, r, gr, b, bay, a;
+    const uint8_t *p;
+    uint16_t *acc;
+    memset(IMP_ACC, 0, g * imp_oh * 6);
+    for (gi = 0; gi < g && imp_r + gi < imp_ow; gi++) {
+        tx = imp_r + gi;
+        for (c = 0; c < imp_cx[tx]; c++) {
+            if (esx_f_read(imp_fh, imp_buf, 256) != 256) {
+                imp_fail();
+                return 0;
+            }
+            carry = 0;
+            ty = 0;
+            for (y = imp_y0; y < ye; y++) {
+                p = IMP_PAL + imp_buf[(uint8_t)y] * 3;
+                acc = IMP_ACC + (gi * imp_oh + ty) * 3;
+                acc[0] += p[0] >> 2;
+                acc[1] += p[1] >> 2;
+                acc[2] += p[2] >> 2;
+                carry += imp_oh;
+                if (carry >= imp_ch) {
+                    carry -= imp_ch;
+                    ty++;
+                }
+            }
+        }
+    }
+    nc = imp_r + g > imp_ow ? imp_ow - imp_r : g;
+    for (ty = 0; ty < imp_oh; ty++) { /* a row of the group at a time: on the screen, or in the atlas */
+        for (gi = 0; gi < nc; gi++) {
+            tx = imp_r + gi;
+            a = ((ty + 1) * imp_ch + imp_oh - 1) / imp_oh - (ty * imp_ch + imp_oh - 1) / imp_oh; /* source rows in this output row */
+            n = (uint16_t)imp_cx[tx] * a;
+            if (!n)
+                n = 1;
+            acc = IMP_ACC + (gi * imp_oh + ty) * 3;
+            r = (acc[0] / n) * 4 + 2;
+            gr = (acc[1] / n) * 4 + 2;
+            b = (acc[2] / n) * 4 + 2;
+            bay = bayer[ty & 3][tx & 3] * 2 + 1;
+            r = (r * 224 + bay * 255) / 8160;
+            gr = (gr * 224 + bay * 255) / 8160;
+            b = (b * 96 + bay * 255) / 8160;
+            v = ((r > 7 ? 7 : r) << 5) | ((gr > 7 ? 7 : gr) << 2) | (b > 3 ? 3 : b);
+            row[gi] = v == 0xe3 ? 0xe7 : v;
+        }
+        if (imp_pv)
+            l2_blit_cols(PV_X + imp_r, dlg_y + PV_Y + ty, nc, 1, row);
+        else {
+            esx_f_seek(art_fh, ART_DATA_OFF + (uint32_t)imp_rec * ART_BYTES + (uint32_t)ty * imp_ow + imp_r, ESX_SEEK_SET);
+            esx_f_write(art_fh, row, nc);
+        }
+    }
+    imp_r += g;
+    return imp_r >= imp_re;
+}
+
 /* A few source rows. Returns after reading at most IMP_ROWS_PER_STEP rows; 1 when the picture is complete (the caller finishes it:
  * that touches the window). */
 uint8_t imp_step(void)
@@ -216,6 +287,8 @@ uint8_t imp_step(void)
     uint32_t remaining, pixbytes;
     const uint8_t *p;
     uint8_t cr, cg, cb;
+    if (imp_cols)
+        return imp_step_cols();
     for (k = 0; k < IMP_ROWS_PER_STEP && imp_r < imp_re; k++, imp_r++) {
         y = imp_topdown ? imp_r : imp_h - 1 - imp_r;
         ty = ((y - imp_y0) * imp_oh) / imp_ch;

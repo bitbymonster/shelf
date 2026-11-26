@@ -1261,7 +1261,7 @@ static uint16_t selected_entry(void)
  * NEX itself (Layer 2 256x192, ULA or LoRes; the screens are at fixed places in the file). */
 static uint8_t imp_active, imp_new, imp_nex, imp_sl2;
 static uint16_t imp_e;
-uint8_t imp_fh = 0xff, imp_bpp, imp_topdown, imp_band, imp_ula, imp_pv, imp_ow, imp_oh;
+uint8_t imp_fh = 0xff, imp_bpp, imp_topdown, imp_band, imp_ula, imp_pv, imp_ow, imp_oh, imp_cols;
 uint32_t imp_off; /* a ULA screen's place in the file: its rows are read one at a time */
 uint16_t imp_rec, imp_w, imp_h, imp_x0, imp_cw, imp_y0, imp_ch, imp_r, imp_re, imp_rows;
 uint32_t imp_stride;
@@ -1376,6 +1376,7 @@ static uint8_t imp_start(uint16_t e, uint8_t pv)
     imp_active = 1;
     far_map(PG_OVL2);
     imp_sl2 = !imp_nex && ends_with(path, "sl2");
+    imp_cols = 0; /* (a 320x256 .sl2 is stored a column at a time) */
     if (!(imp_nex ? imp_open_nex(&off) : imp_sl2 ? imp_open_sl2(&off) : imp_open_bmp(&off))) {
         imp_fail();
         return 0;
@@ -1419,7 +1420,12 @@ static uint8_t imp_start(uint16_t e, uint8_t pv)
     memset(IMP_ACC, 0, imp_ow * 6);
     imp_band = 0xff;
     imp_rows = 0;
-    esx_f_seek(imp_fh, off + (uint32_t)imp_r * imp_stride, ESX_SEEK_SET);
+    if (imp_cols) { /* work in groups of output columns, left to right, from the window's first source column */
+        imp_r = 0;
+        imp_re = imp_ow;
+        esx_f_seek(imp_fh, off + (uint32_t)imp_x0 * 256, ESX_SEEK_SET);
+    } else
+        esx_f_seek(imp_fh, off + (uint32_t)imp_r * imp_stride, ESX_SEEK_SET);
     imp_new = !pv && imp_ent.art == NONE16;
     if (imp_new) {
         if (art_count >= ART_MAX) {

@@ -86,7 +86,7 @@ extern uint8_t dlg_dirty; /* the fields of the dialog to draw again: 1 name, 2 p
 extern uint8_t edit_field, edit_pos, edit_art, edit_cropped, dlg_y; /* the dialog's state (main.c) */
 
 extern uint8_t pic_dir, pic_none; /* the file field: which way it was moved; no pictures found */
-extern uint8_t imp_fh, imp_bpp, imp_topdown, imp_band, imp_ula, imp_pv, imp_ow, imp_oh, art_fh;
+extern uint8_t imp_fh, imp_bpp, imp_topdown, imp_band, imp_ula, imp_pv, imp_ow, imp_oh, imp_cols, art_fh;
 extern uint8_t pv_state, pv_rect, pv_rx, pv_ry, pv_rw, pv_rh; /* the importer's state, and the preview's */
 extern uint32_t imp_off, imp_stride;
 extern uint16_t imp_rec, imp_w, imp_h, imp_x0, imp_cw, imp_y0, imp_ch, imp_r, imp_re, imp_rows;
