@@ -6,7 +6,7 @@
 
   art.idx  "SAI1", u32 count, then count x (u32 key, u32 offset into art.pak), sorted by key
   art.pak  the pictures: 72x36, 8 bits a pixel in the Next's palette (RRRGGGBB), rows bottom up, 2592 bytes each: the pixel
-           data of a BMP, which is what Shelf writes (art/<title>.bmp) when it fetches one
+           data of a BMP (Shelf turns it the right way up when it stores it)
 
 PICTURES is a folder of images (png, bmp, gif, jpg; whatever Pillow reads, e.g. what tools/shotart.py made): each file's name
 (without .ext) is the game's title. Shelf finds a picture by the key of the title: djb2 (h = (h * 33) ^ c from 5381, 32 bits)

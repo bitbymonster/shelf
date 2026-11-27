@@ -110,6 +110,7 @@ struct bars {
 #define imp_bad ((uint8_t *)0x4e70)        /* 128: bit set: a picture that could not be imported; not tried again this run */
 extern volatile uint8_t led_hold;   /* the red light stays on while this counts down (frames) */
 uint16_t take_keys(void);           /* the keys that went down since the last call */
+uint8_t art_put(uint16_t e);       /* store ART_THUMB as game e's picture in the atlas */
 uint16_t ov_net(uint8_t base, uint16_t count, uint16_t only, const char *home); /* ovl3.c: the get-art pass */
 
 void imp_acc(void); /* ovl2.asm: add imp_a_n pixels (imp_a_bpp bytes each, from imp_a_src) to the accumulators */

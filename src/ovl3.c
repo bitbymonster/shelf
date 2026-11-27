@@ -10,8 +10,8 @@
  *
  * The server (docs/art-fetch.md): art.idx, "SAI1", u32 count, count x (u32 key, u32 offset) sorted by key; art.pak, 72x36 8-bit
  * pictures (2592 bytes, rows bottom up, the Next palette: a BMP's pixel data) at those offsets. The key is a hash of the title
- * (tkey; tools/mkpack.py makes the same). A picture found is written as `art/<title>.bmp` beside shelf.nex, where the scan
- * pairs it with the game like any other: Shelf has no other code for it. */
+ * (tkey; tools/mkpack.py makes the same). A picture found goes straight into the atlas (shelf.d/shelf.art) by art_put in
+ * main.c, turned top down: no .bmp is kept. */
 #pragma codeseg BANK_41_L
 #pragma constseg BANK_41_L
 #include <arch/zxn.h>
@@ -176,73 +176,11 @@ static uint8_t look_up(void)
     return 1;
 }
 
-static void put4(uint8_t *p, uint32_t v)
-{
-    p[0] = v;
-    p[1] = v >> 8;
-    p[2] = v >> 16;
-    p[3] = v >> 24;
-}
-
-/* art/<title>.bmp from the 2592 bytes at ART_THUMB: a 72x36 8-bit BMP in the Next palette. 1 if written (or there already). */
-static uint8_t save_bmp(const char *title)
-{
-    static char path[48];
-    uint8_t h[54], *b = (uint8_t *)bounce, i, v, r, g;
-    char *p = path, c;
-    uint8_t f;
-    memcpy(p, "art/", 4);
-    p += 4;
-    for (i = 0; title[i] && i < 36; i++) {
-        c = title[i];
-        *p++ = c < ' ' || c == '\\' || c == '/' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' ? '_' : c;
-    }
-    memcpy(p, ".bmp", 5);
-    ZXN_WRITE_MMU0(ROM);
-    ZXN_WRITE_MMU1(ROM);
-    esx_f_mkdir("art");
-    f = esx_f_open(path, ESX_MODE_W | ESX_MODE_OPEN_CREAT_NOEXIST);
-    if (f == 0xff)
-        return 0;
-    memset(h, 0, 54);
-    h[0] = 'B';
-    h[1] = 'M';
-    put4(h + 2, 54 + 1024 + PIC);
-    put4(h + 10, 54 + 1024);
-    h[14] = 40;
-    h[18] = 72;
-    h[22] = 36;
-    h[26] = 1;
-    h[28] = 8;
-    put4(h + 34, PIC);
-    put4(h + 46, 256);
-    put4(h + 50, 256);
-    led_hold = 4;
-    esx_f_write(f, h, 54);
-    for (r = 0; r < 8; r++) { /* the palette: entry n = RRRGGGBB, as B, G, R, 0 */
-        for (i = 0; i < 32; i++) {
-            v = r * 32 + i;
-            g = (v >> 2) & 7;
-            b[i * 4] = (v & 3) * 85;
-            b[i * 4 + 1] = (g << 5) | (g << 2) | (g >> 1);
-            g = v >> 5;
-            b[i * 4 + 2] = (g << 5) | (g << 2) | (g >> 1);
-            b[i * 4 + 3] = 0;
-        }
-        led_hold = 4;
-        esx_f_write(f, b, 128);
-    }
-    led_hold = 4;
-    esx_f_write(f, ART_THUMB, PIC);
-    esx_f_close(f);
-    return 1;
-}
-
 /* The pass: all the games with no picture (only == NONE16), or one. Returns how many pictures were saved. */
 uint16_t ov_net(uint8_t base, uint16_t count, uint16_t only, const char *home)
 {
     static char title[LFN_SHOW + 1];
-    uint16_t i, found = 0, saved = 0, tries = 0;
+    uint16_t i, ent, found = 0, saved = 0, tries = 0;
     uint32_t total;
     uint8_t *body, r;
     const char *msg = 0;
@@ -282,9 +220,12 @@ uint16_t ov_net(uint8_t base, uint16_t count, uint16_t only, const char *home)
                 msg = zxnet_why();
                 break;
             }
-            memcpy(ART_THUMB, body, PIC);
-            if (save_bmp(title))
-                saved++;
+            for (r = 0; r < 36; r++) /* the pack's rows are bottom up; the atlas's are top down */
+                memcpy(ART_THUMB + r * 72, body + (35 - r) * 72, 72);
+            ent = LIST[i].ent; /* (the list is at MMU0: read it before the ROM goes back) */
+            ZXN_WRITE_MMU0(ROM);
+            ZXN_WRITE_MMU1(ROM);
+            saved += art_put(ent);
             ZXN_WRITE_MMU0(PG_LIST);
             if (take_keys() & K_BREAK)
                 msg = "Stopped";

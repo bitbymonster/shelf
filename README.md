@@ -98,8 +98,9 @@ past a title screen, `--frames` chooses the moments, `--sheet sheet.png` writes 
 CAPS LOCK fetches pictures from a server for the games that have none (the ones that show a coloured tile once their import has
 found nothing), or, in the edit screen, for the game being edited (the changes are kept and the screen closes). It needs the
 WiFi module joined to a network (NextZXOS's `.WIFI`). The footer shows the progress; BREAK stops after the picture it is on, and
-the screen is frozen while one arrives (0.2-3 seconds each). Each picture is saved as `art/<title>.bmp` beside `shelf.nex`, so
-the usual scan pairs it with the game and imports it, and it can be replaced like any other `.bmp`.
+the screen is frozen while one arrives (0.2-3 seconds each). Each picture goes straight into the cache
+(`shelf.d/shelf.art`), like a game's own loading screen: no `.bmp` is kept, so nothing is stored twice. A `.bmp` you add later
+replaces it as usual.
 
 The server is plain http (`NET_HOST`, `NET_PORT`, `NET_DIR` in the Makefile: bitby.monster, 80, `/shelf/`); it needs two static files
 that `tools/mkpack.py OUTDIR --from PICTURES` makes from a folder of images named after the games (what `tools/shotart.py --out`

@@ -1522,6 +1522,32 @@ static void imp_finish(void)
     imp_abort();
 }
 
+/* The network pass (ovl3.c) has a picture for game e in ART_THUMB: straight into the atlas, no .bmp. Called from the overlay
+ * in the window, so MMU7 is put back. 1 if it was stored. */
+uint8_t art_put(uint16_t e)
+{
+    uint8_t w = ZXN_READ_REG(NR_MMU7), ok = 0;
+    uint16_t n = art_count;
+    if (imp_active)
+        imp_abort();
+    if (art_fh == 0xff)
+        art_create();
+    if (art_fh != 0xff && n < ART_MAX) {
+        ent_get(base_cur, e, &imp_ent);
+        imp_e = e;
+        imp_pv = 0;
+        imp_new = 1;
+        imp_rec = n;
+        esx_f_seek(art_fh, ART_DATA_OFF + (uint32_t)n * ART_BYTES, ESX_SEEK_SET);
+        LED;
+        ok = esx_f_write(art_fh, ART_THUMB, ART_BYTES) == ART_BYTES;
+        if (ok)
+            imp_finish();
+    }
+    far_map(w);
+    return ok;
+}
+
 /* The next game whose .bmp has not been imported yet (or has changed since), nearest the top of the
  * screen first, as entry numbers: view[first_pos..] then wrapping. NONE16 if there is none. */
 static uint16_t imp_pick(uint16_t first_pos)
@@ -2353,18 +2379,15 @@ static void edit_done(uint8_t r)
 }
 
 /* CAPS LOCK: fetch the pictures of the games that have none from the server (ovl3.c); `only` is one game, or NONE16. What
- * comes is written as .bmp files in the art folder, so a rescan finds and imports them like any other. */
+ * comes goes straight into the atlas (art_put), as a game's own loading screen does: no .bmp is kept. */
 static void net_get(uint16_t only)
 {
     if (imp_active)
         imp_abort(); /* the pass uses the importer's buffers */
     pv_state = 0;
     far_map(PG_NET);
-    if (ov_net(base_cur, cur_count, only, home)) {
-        memset(imp_bad, 0, MAX_ENTRIES / 8);
-        imp_idle = 0;
-        scan_begin();
-    }
+    ov_net(base_cur, cur_count, only, home);
+    imp_idle = 0;
     draw_bars();
 }
 

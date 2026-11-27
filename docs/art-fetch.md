@@ -83,8 +83,9 @@ own pages over the ROM (MMU0 = page 79, the list of wanted games; MMU1 = page 55
 puts the ROM back before each esxDOS call. The pass: collect the games with no picture (imp_bad set and no atlas record), key each
 (djb2 of the lower-case letters and digits of the title; mkpack.py does the same), sort, read art.idx 480 entries at a time in
 step with the sorted list (nothing of the index is kept), then one ranged GET per picture found (2592 bytes at offset
-`n * 2592`), written as `art/<title>.bmp` (a 54-byte header and the Next palette are made in code, the pixel rows come as they
-are). A rescan then pairs and imports them: the importer and the atlas needed no change. Frees: moving ovl.c's and ovl2.c's
+`n * 2592`), turned top down and handed to `art_put` in main.c, which appends it to the atlas (shelf.d/shelf.art) with a zero stamp, as for a
+game's own loading screen, so a rescan leaves it alone and a `.bmp` added later replaces it. (The first version wrote
+`art/<title>.bmp` and let the importer read it back: the picture was stored twice.) Frees: moving ovl.c's and ovl2.c's
 string constants into their banks (`#pragma constseg`) gave back ~500 bytes of the main program.
 Checked in JNext only (`--esp`, tools/static_server.py): 4 of 5 games found, the fifth reported as not on the server, the EDIT
 variant, and no module (a long "Starting WiFi..." and no art). Not tried on a real Next. Not done: runs of several pictures in one
