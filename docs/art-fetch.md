@@ -80,7 +80,10 @@ CAPS LOCK in Shelf (README: Network art). `src/ovl3.c` is the pass, with `lib/zx
 for $E000 like the other overlays (Makefile: CRT_ORG_BANK_41_L; sdcc has no bss/data pragma, so the Makefile compiles ovl3.c to
 assembly and renames those sections into the bank). It needs more memory at once than the one far window allows, so it maps its
 own pages over the ROM (MMU0 = page 79, the list of wanted games; MMU1 = page 55, the receive buffer and zxnet's text buffers) and
-puts the ROM back before each esxDOS call. The pass: collect the games with no picture (imp_bad set and no atlas record), key each
+puts the ROM back before each esxDOS call. A picture that came from the server is stored with the stamp 0xFFFF 0xFFFF
+(a loading screen's is 0 0, a .bmp's is the file's own), which the importer treats as "up to date" for a game with no .bmp; the
+pass asks for the games with no picture and those whose stamp is 0 0 (and no .bmp or chosen file), so the order is
+.bmp > server > loading screen. The pass: collect the games with no picture (imp_bad set and no atlas record), key each
 (djb2 of the lower-case letters and digits of the title; mkpack.py does the same), sort, read art.idx 480 entries at a time in
 step with the sorted list (nothing of the index is kept), then one ranged GET per picture found (2592 bytes at offset
 `n * 2592`), turned top down and handed to `art_put` in main.c, which appends it to the atlas (shelf.d/shelf.art) with a zero stamp, as for a

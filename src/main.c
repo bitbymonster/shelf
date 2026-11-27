@@ -121,7 +121,6 @@ typedef char assert_skey_size[sizeof(struct skey) == 41 ? 1 : -1];
 #define art_done ((uint8_t *)0x4df0)       /* 128: bit set: its thumbnail is on screen in the ring */
 #define sbuf ((char *)0x4f00)              /* 32: a file name's stem (find_sidecar, pair_one), a title (attach_all, imp_finish) */
 #define tbuf ((char *)0x4f20)              /* 32: cmp_title */
-#define pbuf ((char *)0x4f40)              /* 48: a path (still_there, imp_start) */
 #define ne (*(struct entry *)0x4f70)       /* 64: add_entry */
 #define le (*(struct entry *)0x4fb0)       /* 64: launch */
 #define ldbuf ((char *)0x4ff0)             /* 32: launch's folder path */
@@ -208,11 +207,9 @@ static void dir_long(uint8_t s, uint16_t d, char *out)
 
 /* One F_READDIR entry in "LFN and short" mode: attr, long name, short name, then time, date, size. */
 /* In the ULA bitmap area, out of the way of the stack: the vector table is at $5B00-$5C5F, this is $5D00-$5E1F, the content map starts at $6000. */
-#define ebuf ((uint8_t *)0x5d00)
 #define EBUF_SIZE (1 + 261 + 13 + 8 + 4)
-#define OPENDIR_LFN_AND_SHORT 0x18
 
-static uint8_t ends_with(const char *s, const char *ext) /* ext: "nex" */
+uint8_t ends_with(const char *s, const char *ext) /* ext: "nex" */
 {
     size_t n = strlen(s);
     return n > 4 && s[n - 4] == '.' && (s[n - 3] | 0x20) == ext[0] && (s[n - 2] | 0x20) == ext[1] &&
@@ -767,7 +764,7 @@ uint8_t grp_f, gtyping; /* the groups: members of each, the one shown, and the d
 /* what attach_all and the dialog put in an entry's `spare` */
 static uint16_t cus_flags(const struct cus *c)
 {
-    return c->colour | (c->name[0] ? SP_NAME : 0) | (c->pic[0] ? SP_PIC : 0) | ((uint16_t)c->group << 5) | (c->crop | c->cx | c->zoom ? SP_WIN : 0);
+    return c->colour | (c->name[0] ? SP_NAME : 0) | (c->pic[0] && c->pic[0] != 2 ? SP_PIC : 0) | ((uint16_t)c->group << 5) | (c->crop | c->cx | c->zoom ? SP_WIN : 0);
 }
 
 static struct cus *cus_at(uint16_t i)
@@ -1376,6 +1373,10 @@ static uint8_t imp_start(uint16_t e, uint8_t pv)
     ent_get(base_cur, e, &imp_ent);
     imp_nex = !imp_ent.stime && !imp_ent.sdate; /* no .bmp found by the scan: the game's own loading screen */
     cp = imp_ent.spare & SP_PIC ? cus_find(imp_ent.key) : 0; /* a picture chosen in the dialog */
+    if (cp && cp->pic[0] == 1) { /* ...the game's own loading screen, whatever else there is */
+        imp_nex = 1;
+        cp = 0;
+    }
     if (cp) {
         imp_nex = 0;
         strcpy(path, cp->pic);
@@ -1522,22 +1523,25 @@ static void imp_finish(void)
     imp_abort();
 }
 
-/* The network pass (ovl3.c) has a picture for game e in ART_THUMB: straight into the atlas, no .bmp. Called from the overlay
- * in the window, so MMU7 is put back. 1 if it was stored. */
+/* The network pass (ovl3.c) has a picture for game e in ART_THUMB: straight into the atlas, no .bmp (the record of a loading
+ * screen is replaced). Called from the overlay in the window, so MMU7 is put back. 1 if it was stored. */
 uint8_t art_put(uint16_t e)
 {
     uint8_t w = ZXN_READ_REG(NR_MMU7), ok = 0;
-    uint16_t n = art_count;
+    uint16_t n;
     if (imp_active)
         imp_abort();
     if (art_fh == 0xff)
         art_create();
+    ent_get(base_cur, e, &imp_ent);
+    imp_new = imp_ent.art == NONE16; /* a loading screen's record is replaced in place */
+    n = imp_new ? art_count : imp_ent.art;
     if (art_fh != 0xff && n < ART_MAX) {
-        ent_get(base_cur, e, &imp_ent);
+        imp_ent.stime = imp_ent.sdate = 0xffff; /* the stamp that says "from the server": it stays until a .bmp turns up */
         imp_e = e;
         imp_pv = 0;
-        imp_new = 1;
         imp_rec = n;
+        BIT_CLR(imp_redo, e);
         esx_f_seek(art_fh, ART_DATA_OFF + (uint32_t)n * ART_BYTES, ESX_SEEK_SET);
         LED;
         ok = esx_f_write(art_fh, ART_THUMB, ART_BYTES) == ART_BYTES;
@@ -1572,7 +1576,7 @@ static uint16_t imp_pick(uint16_t first_pos)
         if (art == NONE16)
             return e;
         sp = art_stamp(art);
-        if (sp[0] != stime || sp[1] != sdate)
+        if ((sp[0] != stime || sp[1] != sdate) && !(sp[0] == 0xffff && !stime && !sdate)) /* (0xffff: from the server) */
             return e;
     }
     return NONE16;
@@ -2145,8 +2149,8 @@ static void launch_selected(void)
  * changes (saved to shelf.cus), BREAK puts everything back. The box is drawn over the grid's rows, which
  * come back from draw_all when it closes. */
 static uint16_t edit_dir;
-static uint8_t edit_on, edit_made, edit_full, pic_ready, pic_n, pic_sel;
-uint8_t pic_dir, pic_none;
+static uint8_t edit_on, edit_made, edit_full;
+uint8_t pic_dir, pic_none, pic_ready, pic_n, pic_sel;
 uint8_t edit_field, edit_pos, edit_art, edit_cropped, dlg_y;
 static uint16_t edit_e; /* the entry being edited */
 
@@ -2158,7 +2162,7 @@ void dlg_draw(uint8_t full);
 uint8_t dlg_key(uint16_t k);
 uint8_t dlg_char(uint8_t c);
 
-uint8_t dlg_dirty; /* which of the dialog's fields to draw again (ovl.c): bit 0 name, 1 picture, 2 file, 3 colour */
+uint8_t dlg_dirty; /* which of the dialog's fields to draw again (ovl.c): bit 0 name, 1 picture, 2 source, 3 colour, 4 tag, 5 hint, 6 file */
 
 static void ovl_draw(uint8_t full)
 {
@@ -2166,81 +2170,34 @@ static void ovl_draw(uint8_t full)
     dlg_draw(full);
 }
 
-/* The pictures the dialog offers for "File": the .bmp files in the game's folder, its art folder, the top art folder and
- * the top folder, as records in page PG_PICS (path, shown name). Read when the field is first used. */
-#define PIC_REC 80
-#define PIC_MAX 100
-static void pic_dir_scan(const char *dp)
+/* The picture field's source (ec.pic): 0 = automatic (a .bmp, else the server's, else the loading screen), 1 = the loading screen,
+ * 2 = "a file" with none chosen yet, else the chosen file's path. The dialog changes the source (pic_dir 2); LEFT/RIGHT on the
+ * file row step through the files (pic_dir 1, 255). The list of the .bmp files nearby (the game's folder, its art folder, the top
+ * art folder, the top folder) is made and stepped through in ovl2.c (ov_pic_pick), which asks here for the folders one at a time:
+ * it runs in the far window, so this puts the window back. 0 when there are no more. */
+uint8_t pic_path(uint8_t k, char *dp)
 {
-    char *pp = pbuf;
-    uint8_t h = esx_f_opendir_ex(dp, OPENDIR_LFN_AND_SHORT), n;
-    const char *lfn, *sfn;
-    if (h == 0xff)
-        return;
-    while (pic_n < PIC_MAX && esx_f_readdir(h, ebuf) > 0) {
-        lfn = (const char *)ebuf + 1;
-        if ((ebuf[0] & ESX_DIR_A_DIR) || lfn[0] == '.' || (!ends_with(lfn, "bmp") && !ends_with(lfn, "sl2")))
-            continue;
-        sfn = lfn + strlen(lfn) + 1;
-        pp[0] = 0;
-        if (strcmp(dp, ".")) {
-            strcpy(pp, dp);
-            strcat(pp, "/");
-        }
-        strcat(pp, sfn);
-        if (strlen(pp) > 45)
-            continue;
-        n = strlen(lfn) - 4;
-        far_map(PG_PICS);
-        memset(FAR_WIN + pic_n * PIC_REC, 0, PIC_REC);
-        strcpy((char *)FAR_WIN + pic_n * PIC_REC, pp);
-        memcpy(FAR_WIN + pic_n * PIC_REC + 46, lfn, n > 27 ? 27 : n);
-        pic_n++;
-    }
-    esx_f_closedir(h);
-}
-
-static void pic_gather(void)
-{
-    char *dp = (char *)bounce;
-    uint8_t k;
-    pic_ready = 1;
-    pic_n = 0;
-    for (k = 0; k < 4; k++) {
-        if (k >= 2 && !edit_dir) /* the top folder's own art folder is k 1 */
-            break;
-        if (k == 0)
+    uint8_t w = ZXN_READ_REG(NR_MMU7);
+    if (k > 3 || (k >= 2 && !edit_dir))
+        return 0;
+    if (k == 0)
+        dir_path(dirs_cur, edit_dir, dp);
+    else if (k == 1) {
+        if (edit_dir) {
             dir_path(dirs_cur, edit_dir, dp);
-        else if (k == 1) {
-            if (edit_dir) {
-                dir_path(dirs_cur, edit_dir, dp);
-                strcat(dp, "/art");
-            } else
-                strcpy(dp, "art");
+            strcat(dp, "/art");
         } else
-            strcpy(dp, k == 2 ? "art" : ".");
-        pic_dir_scan(dp);
-    }
-    pic_sel = 0;
-    pic_none = !pic_n;
-    far_map(PG_PICS);
-    for (k = 0; k < pic_n; k++)
-        if (!strcmp((char *)FAR_WIN + k * PIC_REC, ec.pic))
-            pic_sel = k + 1;
+            strcpy(dp, "art");
+    } else
+        strcpy(dp, k == 2 ? "art" : ".");
+    far_map(w);
+    return 1;
 }
 
-/* LEFT/RIGHT on "File": the next or previous picture (0 is "find one": the .bmp beside the game, or its loading screen). */
 static void pic_pick(void)
 {
-    if (!pic_ready)
-        pic_gather();
-    pic_sel = (pic_sel + pic_n + 1 + (pic_dir == 1 ? 1 : -1)) % (pic_n + 1);
-    ec.pic[0] = ec.label[0] = 0;
-    if (pic_sel) {
-        far_map(PG_PICS);
-        memcpy(ec.pic, FAR_WIN + (pic_sel - 1) * PIC_REC, 46);
-        memcpy(ec.label, FAR_WIN + (pic_sel - 1) * PIC_REC + 46, 28);
-    }
+    far_map(PG_OVL2);
+    ov_pic_pick();
 }
 
 /* Make the working copy `ec` the game's customisation, and show it. */
@@ -2395,6 +2352,7 @@ static void edit_keys(uint16_t k)
 {
     if (k & K_CAPS_LOCK) { /* this game's picture from the server: keep the changes, close, fetch */
         uint16_t e = edit_e;
+        ec.pic[0] = 0; /* (a source chosen by hand would be put back in front of it) */
         edit_end(1);
         net_get(e);
         return;

@@ -28,7 +28,7 @@ void camel(char *d, const char *s, uint8_t n)
 }
 
 #define DLG_W 224
-#define DLG_H 160
+#define DLG_H 176
 #define DLG_COL (DLG_X / 4)
 #define DLG_TOP(y) ((uint8_t)(DLGY + (y)))
 
@@ -70,11 +70,11 @@ void dlg_draw(uint8_t full)
         l2_box(DLG_X, DLG_TOP(-1), DLG_W, DLG_H + 1, 0xff, C_BG);
         dbox(DLG_X + 1, 0, DLG_W - 2, 10, 0x92); /* the title bar, a line taller at the top so the text clears the outline */
         dbox(PV_X - 1, PV_Y - 1, PV_W + 2, PV_H + 2, 0x92); /* the whole picture: the importer draws it (imp_band_done) */
-        for (i = 0; i < 20; i++)
+        for (i = 0; i < 22; i++)
             tm_clear_rect(DLG_COL, (dlg_y / 8 + i - 2) & 31, DLG_W / 4, 1);
         dtext(DLG_COL + 2, 0, "EDIT", T_HILITE);
         dtext(DLG_COL + 12, 0, etitle, T_WHITE);
-        d = 63;
+        d = 127;
     }
     if (d & 1) { /* name: a box, the text, and the insertion point */
         dtext(DLG_COL + 2, 3, "Name", f == 0 ? T_HILITE : T_DIM);
@@ -95,30 +95,40 @@ void dlg_draw(uint8_t full)
             }
         }
     }
-    if (d & 4) { /* file: the picture chosen by hand, or "automatic" (LEFT/RIGHT go through the .bmp files nearby) */
-        dtext(DLG_COL + 2, 12, "File", f == 2 ? T_HILITE : T_DIM);
+    if (d & 4) { /* source: automatic, the loading screen, or a file (LEFT/RIGHT) */
+        dtext(DLG_COL + 2, 12, "Source", f == 2 ? T_HILITE : T_DIM);
         l2_box(DLG_X + 45, DLG_TOP(94), 126, 11, f == 2 ? 0xff : 0x92, 0);
-        dpad(DLG_COL + 12, 12, ec.pic[0] ? ec.label : pic_none ? "(no .bmp found)" : "(automatic)", ec.pic[0] ? T_WHITE : T_DIM, 31);
+        dpad(DLG_COL + 12, 12, ec.pic[0] > 1 ? "file" : ec.pic[0] ? "loading screen" : "automatic (file, internet, NEX)", T_WHITE, 31);
+    }
+    if (d & 64) { /* which file, when the source is one */
+        dtext(DLG_COL + 2, 14, ec.pic[0] > 1 ? "File" : "    ", f == 5 ? T_HILITE : T_DIM);
+        if (ec.pic[0] > 1) {
+            l2_box(DLG_X + 45, DLG_TOP(110), 126, 11, f == 5 ? 0xff : 0x92, 0);
+            dpad(DLG_COL + 12, 14, ec.pic[0] > 2 ? ec.label : pic_none ? "(no .bmp found)" : "(LEFT/RIGHT to choose)", ec.pic[0] > 2 ? T_WHITE : T_DIM, 31);
+        } else {
+            l2_box(DLG_X + 45, DLG_TOP(110), 126, 11, C_BG, C_BG);
+            dpad(DLG_COL + 12, 14, "", T_DIM, 31);
+        }
     }
     if (d & 8) { /* colour: the eight panels, the chosen one outlined */
-        dtext(DLG_COL + 2, 14, "Colour", f == 3 ? T_HILITE : T_DIM);
+        dtext(DLG_COL + 2, 16, "Colour", f == 3 ? T_HILITE : T_DIM);
         for (i = 0; i < 8; i++) {
-            dbox(DLG_X + 45 + i * 20, 109, 18, 12, i == ec.colour ? (f == 3 ? 0xff : 0xfc) : C_BG);
-            dbox(DLG_X + 47 + i * 20, 111, 14, 8, panel_col[i][0]);
+            dbox(DLG_X + 45 + i * 20, 125, 18, 12, i == ec.colour ? (f == 3 ? 0xff : 0xfc) : C_BG);
+            dbox(DLG_X + 47 + i * 20, 127, 14, 8, panel_col[i][0]);
         }
     }
     if (d & 16) { /* group: one of the groups, none, or a new name typed */
-        dtext(DLG_COL + 2, 16, "Tag", f == 4 ? T_HILITE : T_DIM);
-        l2_box(DLG_X + 45, DLG_TOP(126), 126, 11, f == 4 ? 0xff : 0x92, 0);
+        dtext(DLG_COL + 2, 18, "Tag", f == 4 ? T_HILITE : T_DIM);
+        l2_box(DLG_X + 45, DLG_TOP(142), 126, 11, f == 4 ? 0xff : 0x92, 0);
         if (gtyping) {
-            dpad(DLG_COL + 12, 16, gnew, T_WHITE, 31);
+            dpad(DLG_COL + 12, 18, gnew, T_WHITE, 31);
             if (f == 4)
-                dbox(DLG_X + 48 + strlen(gnew) * 4, 127, 1, 9, 0xfc);
+                dbox(DLG_X + 48 + strlen(gnew) * 4, 143, 1, 9, 0xfc);
         } else
-            dpad(DLG_COL + 12, 16, ec.group ? gnames + (ec.group - 1) * GNAME : "(none)", ec.group ? T_WHITE : T_DIM, 31);
+            dpad(DLG_COL + 12, 18, ec.group ? gnames + (ec.group - 1) * GNAME : "(none)", ec.group ? T_WHITE : T_DIM, 31);
     }
     if (d & 32) /* the hint line: what the keys do here */
-        dpad(DLG_COL + 2, 18, f == 1 ? "LEFT/RIGHT CAPS+UP/DOWN move  K/J zoom" : "UP/DOWN field   ENTER keep   BREAK undo", T_BAR, 39);
+        dpad(DLG_COL + 2, 20, f == 1 ? "LEFT/RIGHT CAPS+UP/DOWN move  K/J zoom" : f == 2 ? "LEFT/RIGHT source   CAPS LOCK internet" : f == 5 ? "LEFT/RIGHT choose a .bmp file" : "UP/DOWN field   ENTER keep   BREAK undo", T_BAR, 39);
     dlg_dirty = 0;
 }
 
@@ -321,6 +331,18 @@ static void win_move(uint8_t what, int8_t d)
     }
 }
 
+/* LEFT/RIGHT on the source: automatic, the loading screen, a file (ec.pic[0] 0, 1, 2: see pic_pick in main.c, which chooses the file) */
+static void src_step(uint8_t d)
+{
+    uint8_t c = ec.pic[0] > 1 ? 2 : ec.pic[0];
+    c = (c + d) % 3;
+    if (c < 2)
+        ec.pic[0] = c, ec.pic[1] = ec.label[0] = 0;
+    else if (ec.pic[0] < 2)
+        ec.pic[0] = 2;
+    pic_dir = 2;
+}
+
 /* A key press (K_ bits) in the dialog: 0 nothing, 1 something changed, 2 keep, 3 undo. */
 uint8_t dlg_key(uint16_t k)
 {
@@ -339,12 +361,18 @@ uint8_t dlg_key(uint16_t k)
             win_move(1, 1);
         k &= ~(K_UP | K_DOWN);
     }
-    if (k & K_UP)
-        f = f ? f - 1 : 4;
-    if (k & K_DOWN)
-        f = f == 4 ? 0 : f + 1;
+    if (k & (K_UP | K_DOWN)) { /* in the order of the screen: the file row (5) comes after the source, only when the source is a file */
+        static const uint8_t ford[6] = {0, 1, 2, 5, 3, 4};
+        uint8_t i = 0;
+        while (ford[i] != f)
+            i++;
+        do
+            i = (i + (k & K_UP ? 5 : 1)) % 6;
+        while (ford[i] == 5 && ec.pic[0] < 2);
+        f = ford[i];
+    }
     if (f != o) /* the focus moves: the field it leaves and the one it reaches are drawn again, and the hint */
-        dlg_dirty |= (1 << o) | (1 << f) | 32;
+        dlg_dirty |= (o == 5 ? 64 : 1 << o) | (f == 5 ? 64 : 1 << f) | 32;
     edit_field = f;
     if (k & K_DELETE) { /* the character before the insertion point */
         if (f == 0 && edit_pos) {
@@ -361,6 +389,8 @@ uint8_t dlg_key(uint16_t k)
         else if (f == 1)
             win_move(0, 1);
         else if (f == 2)
+            src_step(1);
+        else if (f == 5)
             pic_dir = 1;
         else if (f == 3)
             ec.colour = (ec.colour + 1) & 7, dlg_dirty |= 10;
@@ -373,6 +403,8 @@ uint8_t dlg_key(uint16_t k)
         else if (f == 1)
             win_move(0, -1);
         else if (f == 2)
+            src_step(2);
+        else if (f == 5)
             pic_dir = 255;
         else if (f == 3)
             ec.colour = (ec.colour - 1) & 7, dlg_dirty |= 10;
@@ -380,7 +412,7 @@ uint8_t dlg_key(uint16_t k)
             grp_step(-1);
     }
     if (pic_dir)
-        dlg_dirty |= 4;
+        dlg_dirty |= 4 | 64;
     if (edit_cropped && pv_rect)
         dlg_rect();
     return pic_dir ? 4 : k != 0 || edit_cropped;

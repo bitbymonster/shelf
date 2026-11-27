@@ -31,6 +31,7 @@
 #define PIC 2592u
 #define PG_LIST 79
 #define PG_BUF 55
+#define PG_ART_S 51 /* the atlas's stamps (far.h) */
 #define ROM 0xff
 #define LIST ((struct want *)0x0020)
 #define MAXW 1020
@@ -42,9 +43,13 @@ struct want {
     uint16_t ent; /* the entry */
     uint16_t pic; /* its picture's number in art.pak, NONE if the server has none */
 };
-struct ent_head { /* what the front of an entry holds (shelf.h) */
+struct ent_head { /* an entry's fields as far as the pass reads them (struct entry in main.c) */
     char title[LFN_SHOW + 1];
-    uint16_t dir, last, count, art;
+    uint16_t dir, last, count, art, rank;
+    char file[9];
+    uint16_t stime, sdate;
+    uint32_t key;
+    uint16_t h16, fdate, spare;
 };
 
 static uint16_t nw;
@@ -106,10 +111,13 @@ static uint16_t get(const char *file, uint32_t from, uint16_t len, uint32_t *tot
     return 0;
 }
 
-/* The games that want a picture: the ones whose import found none (imp_bad), or just `only`. */
+/* The games that want a picture: the ones whose import found none (imp_bad), and the ones that have only their own loading screen
+ * (a zero stamp in the atlas, no .bmp, no picture chosen by hand: a published ident is rarely a picture of the game), or just `only`. */
 static void collect(uint8_t base, uint16_t count, uint16_t only)
 {
-    uint16_t i;
+    static char title[LFN_SHOW + 1];
+    uint16_t i, art, stamp;
+    uint8_t keep;
     const struct ent_head *e;
     ZXN_WRITE_MMU0(PG_LIST);
     nw = 0;
@@ -118,9 +126,18 @@ static void collect(uint8_t base, uint16_t count, uint16_t only)
             continue;
         ZXN_WRITE_MMU1(base + (i >> 7));
         e = (const struct ent_head *)(0x2000 + ((i & 127) << 6));
-        if (only == NONE && (e->art != NONE || !(imp_bad[i >> 3] & (1 << (i & 7)))))
+        art = e->art;
+        keep = only != NONE || (art == NONE ? (imp_bad[i >> 3] & (1 << (i & 7))) != 0 : !e->stime && !e->sdate && !(e->spare & SP_PIC));
+        if (!keep)
             continue;
-        LIST[nw].key = tkey(e->title);
+        strcpy(title, e->title);
+        if (only == NONE && art != NONE) {
+            ZXN_WRITE_MMU1(PG_ART_S);
+            stamp = ((const uint16_t *)0x2000)[art * 2] | ((const uint16_t *)0x2000)[art * 2 + 1];
+            if (stamp)
+                continue;
+        }
+        LIST[nw].key = tkey(title);
         LIST[nw].ent = i;
         LIST[nw].pic = NONE;
         nw++;

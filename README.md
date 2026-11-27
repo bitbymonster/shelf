@@ -44,9 +44,12 @@ The selected tile has a sliding, pulsing frame made of sprites. GRAPH shows the 
   UP/DOWN move it up and down (plain UP/DOWN still change field), K makes it smaller (zoom in, up to 6 steps) and J bigger (the
   biggest a 2:1 window can be). The thumbnail on the left is imported again and changes a moment later; the line at the bottom
   of the dialog says which keys do what. A picture of another shape is squeezed into the 4:3 box; the outline is still right.
-- **File**: LEFT/RIGHT go through the .bmp files nearby (the game's folder, its `art` folder, the top `art` folder, the top
-  folder; up to 100) and use the one shown instead of the automatic picture; "(automatic)" goes back to the usual search.
-  Useful for a screenshot that is not named like the game. It is imported at once, and the preview shows the new picture.
+- **Source**: where the picture comes from. LEFT/RIGHT choose between *automatic* (a `.bmp`, else the server's, else the loading
+  screen: see below), *loading screen* (the game's own, whatever else there is) and *file*. CAPS LOCK here fetches this game's
+  picture from the server. Choosing a source imports it at once and the preview shows it; going back to automatic gives the
+  `.bmp` or the loading screen again (CAPS LOCK fetches the server's once more).
+- **File** (only when the source is *file*; UP/DOWN reach it): LEFT/RIGHT go through the .bmp files nearby (the game's folder, its
+  `art` folder, the top `art` folder, the top folder; up to 100). Useful for a screenshot that is not named like the game.
 - **Colour**: LEFT/RIGHT choose the tile's panel colour (eight).
 - **Tag**: LEFT/RIGHT choose none, one of the tags that have games in them, or *new*, and then typing makes a new
   tag (from *(none)* you can just start typing) (up to 12, names of 12 characters; a tag with no games disappears and its place can be used again). The header shows
@@ -67,7 +70,8 @@ with (`test/big.jds`).
 
 Shelf keeps its own files (`shelf.idx` scan cache, `shelf.dat` history, `shelf.cus` your edits, `shelf.art` pictures) in a `shelf.d` folder next to `shelf.nex`; files from older versions are moved in on first run. Its pictures are in `shelf.art`: 72x36 per game, up to 1024.
 
-A game's picture is the first of these that exists:
+A game's picture is the first of these that exists (the server's, fetched with CAPS LOCK, comes between 2 and 3: a loading screen is
+often a publisher's ident, so it is only used when the server has nothing):
 
 1. **A `.bmp` beside the game.** Put `Game Name.bmp` next to `Game Name.nex` (same long name). Shelf imports
    it the first time it sees it, in the background, and again if the file changes. Any size up to 2048 pixels
@@ -95,8 +99,8 @@ past a title screen, `--frames` chooses the moments, `--sheet sheet.png` writes 
 
 ## Network art
 
-CAPS LOCK fetches pictures from a server for the games that have none (the ones that show a coloured tile once their import has
-found nothing), or, in the edit screen, for the game being edited (the changes are kept and the screen closes). It needs the
+CAPS LOCK fetches pictures from a server for the games that have no `.bmp`: the ones that show a coloured tile, and the ones that
+only have their loading screen (which the server's picture replaces; one chosen in the edit screen is left alone), or, in the edit screen, for the game being edited (the changes are kept and the screen closes). It needs the
 WiFi module joined to a network (NextZXOS's `.WIFI`). The footer shows the progress; BREAK stops after the picture it is on, and
 the screen is frozen while one arrives (0.2-3 seconds each). Each picture goes straight into the cache
 (`shelf.d/shelf.art`), like a game's own loading screen: no `.bmp` is kept, so nothing is stored twice. A `.bmp` you add later

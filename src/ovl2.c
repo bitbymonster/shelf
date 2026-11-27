@@ -2,10 +2,12 @@
  * over the far window while they run. The same rule as ovl.c: nothing here may touch the window. */
 #pragma codeseg BANK_40_H
 #pragma constseg BANK_40_H
+#include <arch/zxn.h>
 #include <ctype.h>
 #include <string.h>
 #include "video.h"
 #include <arch/zxn/esxdos.h>
+#include "far.h"
 #include "shelf.h"
 
 /* ---- the importer's parts that read and scale a picture (main.c has the rest) ---- */
@@ -355,4 +357,86 @@ uint8_t imp_step(void)
         return 1;
     }
     return 0;
+}
+
+/* ---- the dialog's list of pictures (main.c's pic_pick) ----
+ * The .bmp and .sl2 files nearby, as records in page PG_PICS (path, shown name), made when the file row is first used. The page
+ * is mapped at MMU1 to write them, and the ROM put back before each esxDOS call (as ovl3.c does); the far window is not touched. */
+#define PIC_REC 80
+#define PIC_MAX 100
+#define ROM 0xff
+#define RECS ((uint8_t *)0x2000)
+
+static void pic_scan(const char *dp)
+{
+    char *pp = pbuf;
+    uint8_t h, n;
+    const char *lfn, *sfn;
+    uint8_t *r;
+    ZXN_WRITE_MMU1(ROM);
+    h = esx_f_opendir_ex(dp, OPENDIR_LFN_AND_SHORT);
+    if (h == 0xff)
+        return;
+    while (pic_n < PIC_MAX && esx_f_readdir(h, ebuf) > 0) {
+        lfn = (const char *)ebuf + 1;
+        if ((ebuf[0] & ESX_DIR_A_DIR) || lfn[0] == '.' || (!ends_with(lfn, "bmp") && !ends_with(lfn, "sl2")))
+            continue;
+        sfn = lfn + strlen(lfn) + 1;
+        pp[0] = 0;
+        if (strcmp(dp, ".")) {
+            strcpy(pp, dp);
+            strcat(pp, "/");
+        }
+        strcat(pp, sfn);
+        if (strlen(pp) > 45)
+            continue;
+        n = strlen(lfn) - 4;
+        r = RECS + pic_n * PIC_REC;
+        ZXN_WRITE_MMU1(PG_PICS);
+        memset(r, 0, PIC_REC);
+        strcpy((char *)r, pp);
+        memcpy(r + 46, lfn, n > 27 ? 27 : n);
+        ZXN_WRITE_MMU1(ROM);
+        pic_n++;
+    }
+    esx_f_closedir(h);
+}
+
+static void pic_gather(void)
+{
+    char *dp = (char *)bounce;
+    uint8_t k;
+    pic_ready = 1;
+    pic_n = 0;
+    for (k = 0; pic_path(k, dp); k++)
+        pic_scan(dp);
+    pic_sel = 0;
+    pic_none = !pic_n;
+    ZXN_WRITE_MMU1(PG_PICS);
+    for (k = 0; k < pic_n; k++)
+        if (!strcmp((char *)RECS + k * PIC_REC, ec.pic))
+            pic_sel = k + 1;
+    ZXN_WRITE_MMU1(ROM);
+}
+
+void ov_pic_pick(void)
+{
+    if (ec.pic[0] == 1 || !ec.pic[0]) {
+        ec.label[0] = 0;
+        return;
+    }
+    if (!pic_ready)
+        pic_gather();
+    ec.pic[0] = 2;
+    ec.pic[1] = ec.label[0] = 0;
+    if (!pic_n)
+        return;
+    if (!pic_sel)
+        pic_sel = pic_dir == 255 ? pic_n : 1;
+    else
+        pic_sel = (pic_sel - 1 + (pic_dir == 1 ? 1 : pic_dir == 2 ? 0 : pic_n - 1)) % pic_n + 1;
+    ZXN_WRITE_MMU1(PG_PICS);
+    memcpy(ec.pic, RECS + (pic_sel - 1) * PIC_REC, 46);
+    memcpy(ec.label, RECS + (pic_sel - 1) * PIC_REC + 46, 28);
+    ZXN_WRITE_MMU1(ROM);
 }

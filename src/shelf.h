@@ -110,6 +110,13 @@ struct bars {
 #define imp_bad ((uint8_t *)0x4e70)        /* 128: bit set: a picture that could not be imported; not tried again this run */
 extern volatile uint8_t led_hold;   /* the red light stays on while this counts down (frames) */
 uint16_t take_keys(void);           /* the keys that went down since the last call */
+#define OPENDIR_LFN_AND_SHORT 0x18
+#define pbuf ((char *)0x4f40)              /* 48: a path (still_there, imp_start, the dialog's list of pictures) */
+#define ebuf ((uint8_t *)0x5d00)         /* a directory entry (esx_f_readdir) */
+extern uint8_t pic_ready, pic_n, pic_sel; /* the dialog's list of pictures (ovl2.c) */
+uint8_t pic_path(uint8_t k, char *dp);
+uint8_t ends_with(const char *s, const char *ext);
+void ov_pic_pick(void); /* ovl2.c: step the dialog's picture */
 uint8_t art_put(uint16_t e);       /* store ART_THUMB as game e's picture in the atlas */
 uint16_t ov_net(uint8_t base, uint16_t count, uint16_t only, const char *home); /* ovl3.c: the get-art pass */
 
