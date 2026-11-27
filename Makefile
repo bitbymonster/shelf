@@ -12,7 +12,7 @@ SHELF_FLAGS = $(CFLAGS) -pragma-define:CRT_ORG_CODE=0x8000 -pragma-define:REGIST
 # the LAN: make NET_HOST=192.168.1.5 NET_PORT=8080 NET_DIR=/
 NET_HOST ?= bitby.monster
 NET_PORT ?= 80
-NET_DIR ?= /shelf/
+NET_DIR ?= /shelf-art/
 
 # The build label shown in the header (tools/version.sh): BRANCH.COMMITS, with a + if there are uncommitted changes.
 build/version.h: FORCE | build

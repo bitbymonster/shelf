@@ -106,7 +106,7 @@ the screen is frozen while one arrives (0.2-3 seconds each). Each picture goes s
 (`shelf.d/shelf.art`), like a game's own loading screen: no `.bmp` is kept, so nothing is stored twice. A `.bmp` you add later
 replaces it as usual.
 
-The server is plain http (`NET_HOST`, `NET_PORT`, `NET_DIR` in the Makefile: bitby.monster, 80, `/shelf/`); it needs two static files
+The server is plain http (`NET_HOST`, `NET_PORT`, `NET_DIR` in the Makefile: bitby.monster, 80, `/shelf-art/`: the GitHub Pages site of the public repo [bitbymonster/shelf-art](https://github.com/bitbymonster/shelf-art), whose pull requests add pictures and whose merges rebuild the files); it needs two static files
 that `tools/mkpack.py OUTDIR --from PICTURES` makes from a folder of images named after the games (what `tools/shotart.py --out`
 writes will do): `art.idx` (a sorted list of title keys) and `art.pak` (the pictures), and it must answer `Range` requests with
 206 (GitHub Pages does). A title's key is the same whatever the spacing, case or punctuation of the name ("Manic Miner",
