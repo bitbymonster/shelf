@@ -57,10 +57,21 @@ static uint16_t rx_c;
 static uint16_t rx_ovp;
 static uint8_t rx_ovn;
 static uint8_t rx_c2, rx_outer, rx_ov; /* (rx_stream: its wait's counters, and the FIFO's overflow status, seen) */
+#ifdef ZXNET_BUFS /* the caller puts the four text buffers at this address (1200 bytes), not in the program */
+#define hdr ((char *)(ZXNET_BUFS))
+#define line ((char *)(ZXNET_BUFS + 800))
+#define req ((char *)(ZXNET_BUFS + 900))
+#define why ((char *)(ZXNET_BUFS + 1100))
+#define BUF_SIZE(b) sizeof_##b
+#define sizeof_hdr 800
+#define sizeof_line 100
+#else
 static char hdr[800]; /* (GitHub Pages sends about 550 bytes of header; a server's may be more) */
 static char line[100];
 static char req[200];
 static char why[100];
+#define BUF_SIZE(b) sizeof(b)
+#endif
 static const char *s_why = "";
 
 /* ---- the module ---- */
@@ -266,7 +277,7 @@ static uint8_t wait_for(const char *a, const char *b, const char *c, uint16_t fr
     uint8_t n = 0;
     int ch;
     while ((ch = rx_byte(frames)) >= 0) {
-        if (n == sizeof(line) - 1) {
+        if (n == BUF_SIZE(line) - 1) {
             memmove(line, line + 1, n - 1);
             n--;
         }
@@ -405,7 +416,7 @@ uint16_t zxnet_fetch(const char *host, uint16_t port, const char *path, uint32_t
         p = q + n;
     }
     /* the header, now that nothing is coming */
-    for (i = 0; i + 3 < raw && i < sizeof(hdr) - 4; i++)
+    for (i = 0; i + 3 < raw && i < BUF_SIZE(hdr) - 4; i++)
         if (!memcmp(buf + i, "\r\n\r\n", 4)) {
             hl = i + 4;
             break;
@@ -414,8 +425,8 @@ uint16_t zxnet_fetch(const char *host, uint16_t port, const char *path, uint32_t
         s_why = got ? "no header" : "no answer";
         return 0;
     }
-    memcpy(hdr, buf, hl > sizeof(hdr) - 1 ? sizeof(hdr) - 1 : hl);
-    hdr[hl > sizeof(hdr) - 1 ? sizeof(hdr) - 1 : hl] = 0;
+    memcpy(hdr, buf, hl > BUF_SIZE(hdr) - 1 ? BUF_SIZE(hdr) - 1 : hl);
+    hdr[hl > BUF_SIZE(hdr) - 1 ? BUF_SIZE(hdr) - 1 : hl] = 0;
     if (memcmp(hdr, "HTTP/1.1 206", 12) && memcmp(hdr, "HTTP/1.0 206", 12)) {
         s_why = "not a 206 (a server without ranges?)";
         return 0;
@@ -579,6 +590,7 @@ void zxnet_recover(void)
     recover();
 }
 
+#ifndef ZXNET_NO_DOWNLOAD /* (Shelf asks for its own pieces and has no use for the whole-file loop) */
 uint8_t zxnet_download(zxnet_job *job)
 {
     uint16_t chunk = job->bufsize - ZXNET_HEADROOM, n, w;
@@ -619,3 +631,4 @@ uint8_t zxnet_download(zxnet_job *job)
             return ZXNET_OK;
     }
 }
+#endif

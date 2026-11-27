@@ -25,10 +25,12 @@
 #include "shelf.h"
 #include "version.h"
 
-static volatile uint8_t led_hold, led_shown; /* the red light: lit while this counts down (frames), kept up by every write */
+volatile uint8_t led_hold;
+static volatile uint8_t led_shown; /* the red light: lit while this counts down (frames), kept up by every write */
 #define LED (led_hold = 4) /* writes to the card light the red light (a few frames each) */
 
 #define PG_OVL 83 /* bank 41's upper half: ovl.c, assembled at $E000 and paged into the window while it runs */
+#define PG_NET 82 /* bank 41's lower half: ovl3.c (zxnet and the get-art pass), the same */
 #define PG_OVL2 81 /* bank 40's upper half: ovl2.c, the same */
 #define MAX_ENTRIES 1024
 #define MAX_DIRS 1024
@@ -128,7 +130,6 @@ typedef char assert_skey_size[sizeof(struct skey) == 41 ? 1 : -1];
 #define home ((char *)0x5030)              /* 48: the folder Shelf started in; a failed launch may leave us elsewhere */
 #define scan_path ((char *)0x5060)         /* 32: the folder being scanned */
 #define imp_redo ((uint8_t *)0x5220)       /* 128: bit set: import this picture again (its crop or file changed) */
-#define imp_bad ((uint8_t *)0x4e70)        /* 128: bit set: a picture that could not be imported; not tried again this run */
 
 /* The folders found, in two sets of eight pages (cur and nxt, as with the entries): four of 8.3 paths, 32 bytes
  * apiece ([0] is "."), 256 to a page; and four for the long names, shown in the footer. The first of those has
@@ -1919,7 +1920,7 @@ void rt_tick(void)
 }
 
 /* Main-loop side of the key and character queues. */
-static uint16_t take_keys(void)
+uint16_t take_keys(void)
 {
     uint16_t k;
     intrinsic_di();
@@ -2351,8 +2352,30 @@ static void edit_done(uint8_t r)
     }
 }
 
+/* CAPS LOCK: fetch the pictures of the games that have none from the server (ovl3.c); `only` is one game, or NONE16. What
+ * comes is written as .bmp files in the art folder, so a rescan finds and imports them like any other. */
+static void net_get(uint16_t only)
+{
+    if (imp_active)
+        imp_abort(); /* the pass uses the importer's buffers */
+    pv_state = 0;
+    far_map(PG_NET);
+    if (ov_net(base_cur, cur_count, only, home)) {
+        memset(imp_bad, 0, MAX_ENTRIES / 8);
+        imp_idle = 0;
+        scan_begin();
+    }
+    draw_bars();
+}
+
 static void edit_keys(uint16_t k)
 {
+    if (k & K_CAPS_LOCK) { /* this game's picture from the server: keep the changes, close, fetch */
+        uint16_t e = edit_e;
+        edit_end(1);
+        net_get(e);
+        return;
+    }
     if (k & 15)
         snd_p = FX_MOVE;
     far_map(PG_OVL);
@@ -2493,6 +2516,8 @@ void main(void)
             snd_p = FX_TYPE;
             refresh_view(0);
         }
+        if (pressed & K_CAPS_LOCK)
+            net_get(NONE16);
         if (pressed & K_BREAK) {
             if (flen) { /* clear the filter... */
                 flen = 0;

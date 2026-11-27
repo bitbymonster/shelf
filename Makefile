@@ -6,16 +6,31 @@ export PATH := $(Z88DK)/bin:$(PATH)
 CFLAGS = +zxn -vn -clib=sdcc_iy -startup=31 -SO3 -Cs"--opt-code-size --max-allocs-per-node 200000" -subtype=nex
 # The program lives in $8000-$DFFF; $E000-$FFFF is the paging window (src/far.h). The stack is below $6000 in
 # bank 5 ($5E20-$5FFF, 480 bytes: the program keeps all of $8000-$DFFF), above the scan buffer.
-SHELF_FLAGS = $(CFLAGS) -pragma-define:CRT_ORG_CODE=0x8000 -pragma-define:REGISTER_SP=0x6000 -pragma-define:CLIB_MALLOC_HEAP_SIZE=0 -pragma-define:CLIB_STDIO_HEAP_SIZE=0
+SHELF_FLAGS = $(CFLAGS) -pragma-define:CRT_ORG_CODE=0x8000 -pragma-define:REGISTER_SP=0x6000 -pragma-define:CLIB_MALLOC_HEAP_SIZE=0 -pragma-define:CLIB_STDIO_HEAP_SIZE=0 -pragma-define:CRT_ORG_BANK_41_L=0xE000
 .DEFAULT_GOAL := build/shelf.nex
+# Where Shelf looks for pictures (tools/mkpack.py makes art.idx and art.pak for NET_DIR on NET_HOST; plain http). To try one on
+# the LAN: make NET_HOST=192.168.1.5 NET_PORT=8080 NET_DIR=/
+NET_HOST ?= bitby.monster
+NET_PORT ?= 80
+NET_DIR ?= /shelf/
 
 # The build label shown in the header (tools/version.sh): BRANCH.COMMITS, with a + if there are uncommitted changes.
 build/version.h: FORCE | build
 	tools/version.sh $@
 FORCE:
 
-build/shelf.nex: build/version.h src/video.c src/video.h src/font8x8.h src/far.c src/far.h src/ovl.c src/ovl2.c src/ovl2.asm src/shelf.h src/isr.asm src/tiles.asm src/main.c | build
-	$(Z88DK)/bin/zcc $(SHELF_FLAGS) -Ibuild -m src/main.c src/video.c src/far.c src/ovl.c src/ovl2.c src/ovl2.asm src/isr.asm src/tiles.asm -o build/shelf -create-app
+build/shelf.nex: build/version.h src/video.c src/video.h src/font8x8.h src/far.c src/far.h src/ovl.c src/ovl2.c src/ovl2.asm build/ovl3.asm src/shelf.h src/isr.asm src/tiles.asm src/main.c | build
+	$(Z88DK)/bin/zcc $(SHELF_FLAGS) -Ibuild -m src/main.c src/video.c src/far.c src/ovl.c src/ovl2.c src/ovl2.asm build/ovl3.asm src/isr.asm src/tiles.asm -o build/shelf -create-app
+
+# ovl3.c (the network code) lives in bank 41's lower half, variables included: sdcc cannot be told that, so its assembly
+# is compiled first and the bss and data sections renamed.
+build/net.h: FORCE | build
+	@printf '#define NET_HOST "%s"\n#define NET_PORT %s\n#define NET_DIR "%s"\n' '$(NET_HOST)' '$(NET_PORT)' '$(NET_DIR)' > $@.tmp; cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
+
+build/ovl3.asm: build/net.h src/ovl3.c src/shelf.h src/video.h lib/zxnet/zxnet.c lib/zxnet/zxnet.h | build
+	$(Z88DK)/bin/zcc +zxn -vn -clib=sdcc_iy -SO3 -Cs"--opt-code-size --max-allocs-per-node 200000" -Isrc -Ibuild -S src/ovl3.c -o $@.tmp
+	sed -e 's/SECTION bss_compiler/SECTION BANK_41_L/' -e 's/SECTION data_compiler/SECTION BANK_41_L/' $@.tmp > $@
+	rm -f $@.tmp
 
 build:
 	mkdir -p build

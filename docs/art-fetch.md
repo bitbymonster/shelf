@@ -74,3 +74,18 @@ interrupts off):
 - So: fetch in runs (a window of six pictures) whenever two or more of the games Shelf wants are in it; singles otherwise; or the
   whole pack. A fetch blocks Shelf for 0.2-0.7 s, a failed one for 3 s: a foreground "get art" pass with progress and a cancel key, not a
   trickle while browsing.
+
+## What is built (2026-11-27)
+CAPS LOCK in Shelf (README: Network art). `src/ovl3.c` is the pass, with `lib/zxnet` in bank 41's lower half (page 82), assembled
+for $E000 like the other overlays (Makefile: CRT_ORG_BANK_41_L; sdcc has no bss/data pragma, so the Makefile compiles ovl3.c to
+assembly and renames those sections into the bank). It needs more memory at once than the one far window allows, so it maps its
+own pages over the ROM (MMU0 = page 79, the list of wanted games; MMU1 = page 55, the receive buffer and zxnet's text buffers) and
+puts the ROM back before each esxDOS call. The pass: collect the games with no picture (imp_bad set and no atlas record), key each
+(djb2 of the lower-case letters and digits of the title; mkpack.py does the same), sort, read art.idx 480 entries at a time in
+step with the sorted list (nothing of the index is kept), then one ranged GET per picture found (2592 bytes at offset
+`n * 2592`), written as `art/<title>.bmp` (a 54-byte header and the Next palette are made in code, the pixel rows come as they
+are). A rescan then pairs and imports them: the importer and the atlas needed no change. Frees: moving ovl.c's and ovl2.c's
+string constants into their banks (`#pragma constseg`) gave back ~500 bytes of the main program.
+Checked in JNext only (`--esp`, tools/static_server.py): 4 of 5 games found, the fifth reported as not on the server, the EDIT
+variant, and no module (a long "Starting WiFi..." and no art). Not tried on a real Next. Not done: runs of several pictures in one
+request (a request is ~0.2 s, 3 s for a failed connect; see Result 3), filling a game whose title differs from the server's.

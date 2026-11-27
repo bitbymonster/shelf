@@ -26,6 +26,7 @@ Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `
 | BREAK | clear the filter, or with none rescan the folders |
 | joystick | directions move, fire launches |
 | GRAPH | show the next tag: all games, each tag that has games in it, then "none" (the games with no tag, shown once any game is tagged), then all again |
+| CAPS LOCK | get pictures online (below) for the games that have none; in the edit screen, for that game |
 | EXTEND | toggle the selected game as a favourite: favourites are pinned to the top (red heart badge), then the sort order applies |
 | TRUE VIDEO | next sort order: name, last played, most played, folder, recently added (by the file's date) |
 | INV VIDEO | reverse the sort order |
@@ -91,3 +92,18 @@ one folder with `--out DIR`). It keeps the whole screen (about 50 KB), so EDIT's
 `--small` instead makes Shelf's own 72x36 (a 2:1 band, `--band top|middle|bottom`, about 3 KB). `--keys enter@400` gets
 past a title screen, `--frames` chooses the moments, `--sheet sheet.png` writes a contact sheet. Needs Pillow
 (`pip install pillow`); `--help` lists everything.
+
+## Network art
+
+CAPS LOCK fetches pictures from a server for the games that have none (the ones that show a coloured tile once their import has
+found nothing), or, in the edit screen, for the game being edited (the changes are kept and the screen closes). It needs the
+WiFi module joined to a network (NextZXOS's `.WIFI`). The footer shows the progress; BREAK stops after the picture it is on, and
+the screen is frozen while one arrives (0.2-3 seconds each). Each picture is saved as `art/<title>.bmp` beside `shelf.nex`, so
+the usual scan pairs it with the game and imports it, and it can be replaced like any other `.bmp`.
+
+The server is plain http (`NET_HOST`, `NET_PORT`, `NET_DIR` in the Makefile: bitby.monster, 80, `/shelf/`); it needs two static files
+that `tools/mkpack.py OUTDIR --from PICTURES` makes from a folder of images named after the games (what `tools/shotart.py --out`
+writes will do): `art.idx` (a sorted list of title keys) and `art.pak` (the pictures), and it must answer `Range` requests with
+206 (GitHub Pages does). A title's key is the same whatever the spacing, case or punctuation of the name ("Manic Miner",
+"ManicMiner", "manic_miner"). Shelf reads the index a piece at a time (480 titles) and never keeps it, so the list can be as long as
+you like. Details and the measurements: [docs/art-fetch.md](docs/art-fetch.md).

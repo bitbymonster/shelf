@@ -2,6 +2,7 @@
  * PG_OVL in main.c), which main.c maps over the far window before it calls in here. So nothing here may touch
  * the window (no ent_ptr, cus_find, view_at...): it only draws, and edits the working copy `ec`. */
 #pragma codeseg BANK_41_H
+#pragma constseg BANK_41_H
 #include <ctype.h>
 #include <z80.h>
 #include <string.h>

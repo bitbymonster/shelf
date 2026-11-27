@@ -1,6 +1,7 @@
 /* The importer's parts that read and scale a picture: a second overlay, in bank 40 (page PG_OVL2 in main.c), mapped
  * over the far window while they run. The same rule as ovl.c: nothing here may touch the window. */
 #pragma codeseg BANK_40_H
+#pragma constseg BANK_40_H
 #include <ctype.h>
 #include <string.h>
 #include "video.h"
