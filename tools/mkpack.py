@@ -20,9 +20,12 @@ import argparse, os, struct, sys, zlib
 PIC = 2592
 
 
+TITLE_MAX = 30  # Shelf keeps the first 30 characters of a long name (LFN_SHOW), and keys that
+
+
 def tkey(title):
     h = 5381
-    for ch in title:
+    for ch in title[:TITLE_MAX]:
         c = ch.lower()
         if ('a' <= c <= 'z') or ('0' <= c <= '9'):
             h = (((h << 5) + h) ^ ord(c)) & 0xFFFFFFFF
