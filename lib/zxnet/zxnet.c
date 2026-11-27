@@ -330,6 +330,22 @@ const char *zxnet_why(void)
     return s_why;
 }
 
+/* h mixed with the value of the header line `name` ("ETag: "), if the last answer had it */
+static uint32_t hash_line(const char *name, uint32_t h)
+{
+    const char *p = find(hdr, name);
+    if (p)
+        for (p += strlen(name); *p && *p != '\r'; p++)
+            h = ((h << 5) + h) ^ (uint8_t)*p;
+    return h;
+}
+
+/* A number that changes when the file does: a hash of the last answer's ETag and Last-Modified lines (5381 if it had neither). */
+uint32_t zxnet_validator(void)
+{
+    return hash_line("ETag: ", hash_line("Last-Modified: ", 5381));
+}
+
 /* The module's whole answer (the "+IPD,n:" markers and all) is taken into buf by rx_stream, with
  * nothing else running; the markers are taken out and the header read after. */
 const char *zxnet_host_header;

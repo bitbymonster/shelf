@@ -80,6 +80,10 @@ extern const char *zxnet_host_header;
 /* After a failed fetch: let the module finish, close its connection, check it answers (zxnet_download does this itself). */
 void zxnet_recover(void);
 
+/* A number that changes when the file does: a hash of the last fetch's ETag and Last-Modified header lines (the same 5381 if the
+ * server sent neither: then mix in the total). For a cache of something fetched. */
+uint32_t zxnet_validator(void);
+
 /* why the last zxnet_fetch / zxnet_download failed (a short text, valid until the next call) */
 const char *zxnet_why(void);
 

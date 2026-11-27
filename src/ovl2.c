@@ -440,3 +440,69 @@ void ov_pic_pick(void)
     memcpy(ec.label, RECS + (pic_sel - 1) * PIC_REC + 46, 28);
     ZXN_WRITE_MMU1(ROM);
 }
+
+/* ---- the get-art pass's list (ovl3.c does the rest) ---- */
+
+/* A title's key: djb2 of its letters and digits, lower case, so "Manic Miner", "ManicMiner" and "manic_miner" are one. */
+static uint32_t tkey(const char *t)
+{
+    uint32_t h = 5381;
+    uint8_t c;
+    for (; *t; t++) {
+        c = *t;
+        if (c >= 'A' && c <= 'Z')
+            c += 32;
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+            h = ((h << 5) + h) ^ c;
+    }
+    return h;
+}
+
+static void sort_list(uint16_t nw) /* by key: shell sort */
+{
+    uint16_t gap, i, j;
+    struct want t;
+    for (gap = nw / 2; gap; gap /= 2)
+        for (i = gap; i < nw; i++) {
+            t = LIST[i];
+            for (j = i; j >= gap && LIST[j - gap].key > t.key; j -= gap)
+                LIST[j] = LIST[j - gap];
+            LIST[j] = t;
+        }
+}
+
+/* The games that want a picture: the ones whose import found none (imp_bad), and the ones that have only their own loading screen
+ * (a zero stamp in the atlas, no .bmp, no picture chosen by hand: a published ident is rarely a picture of the game), or just `only`. */
+uint16_t ov_collect(uint8_t base, uint16_t count, uint16_t only)
+{
+    static char title[LFN_SHOW + 1];
+    uint16_t i, art, stamp, nw = 0;
+    uint8_t keep;
+    const struct ent_head *e;
+    ZXN_WRITE_MMU0(PG_LIST);
+    for (i = 0; i < count && nw < MAXW; i++) {
+        if (only != 0xffffu && i != only)
+            continue;
+        ZXN_WRITE_MMU1(base + (i >> 7));
+        e = (const struct ent_head *)(0x2000 + ((i & 127) << 6));
+        art = e->art;
+        keep = only != 0xffffu || (art == 0xffffu ? (imp_bad[i >> 3] & (1 << (i & 7))) != 0 : !e->stime && !e->sdate && !(e->spare & SP_PIC));
+        if (!keep)
+            continue;
+        strcpy(title, e->title);
+        if (only == 0xffffu && art != 0xffffu) {
+            ZXN_WRITE_MMU1(PG_ART_S);
+            stamp = ((const uint16_t *)0x2000)[art * 2] | ((const uint16_t *)0x2000)[art * 2 + 1];
+            if (stamp)
+                continue;
+        }
+        LIST[nw].key = tkey(title);
+        LIST[nw].ent = i;
+        LIST[nw].pic = 0xffffu;
+        nw++;
+    }
+    sort_list(nw);
+    ZXN_WRITE_MMU0(ROM);
+    ZXN_WRITE_MMU1(ROM);
+    return nw;
+}

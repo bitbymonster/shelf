@@ -29,6 +29,8 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/octet-stream")
         self.send_header("Content-Length", str(hi - lo + 1))
         self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Last-Modified", self.date_time_string(os.path.getmtime(p)))
+        self.send_header("ETag", '"%x-%x"' % (int(os.path.getmtime(p)), len(data)))
         self.send_header("Connection", "close")
         self.end_headers()
         try:

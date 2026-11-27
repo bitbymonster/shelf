@@ -110,5 +110,6 @@ The server is plain http (`NET_HOST`, `NET_PORT`, `NET_DIR` in the Makefile: bit
 that `tools/mkpack.py OUTDIR --from PICTURES` makes from a folder of images named after the games (what `tools/shotart.py --out`
 writes will do): `art.idx` (a sorted list of title keys) and `art.pak` (the pictures), and it must answer `Range` requests with
 206 (GitHub Pages does). A title's key is the same whatever the spacing, case or punctuation of the name ("Manic Miner",
-"ManicMiner", "manic_miner"). Shelf reads the index a piece at a time (480 titles) and never keeps it, so the list can be as long as
-you like. Details and the measurements: [docs/art-fetch.md](docs/art-fetch.md).
+"ManicMiner", "manic_miner"). Shelf keeps a copy of the index in `shelf.d/shelf.net` (8 bytes a title, read a piece at a time, so the list can be as long as
+you like). Each run asks the server for the index's first 8 bytes only, and the reply's size, `ETag` and `Last-Modified` say whether the
+file has changed: if not, the copy is used and no more of the index is fetched; if so, the copy is made again. Details and the measurements: [docs/art-fetch.md](docs/art-fetch.md).

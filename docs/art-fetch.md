@@ -85,7 +85,7 @@ puts the ROM back before each esxDOS call. A picture that came from the server i
 pass asks for the games with no picture and those whose stamp is 0 0 (and no .bmp or chosen file), so the order is
 .bmp > server > loading screen. The pass: collect the games with no picture (imp_bad set and no atlas record), key each
 (djb2 of the lower-case letters and digits of the title; mkpack.py does the same), sort, read art.idx 480 entries at a time in
-step with the sorted list (nothing of the index is kept), then one ranged GET per picture found (2592 bytes at offset
+step with the sorted list (the index is not kept in memory; since then a copy is kept in shelf.d/shelf.net, below), then one ranged GET per picture found (2592 bytes at offset
 `n * 2592`), turned top down and handed to `art_put` in main.c, which appends it to the atlas (shelf.d/shelf.art) with a zero stamp, as for a
 game's own loading screen, so a rescan leaves it alone and a `.bmp` added later replaces it. (The first version wrote
 `art/<title>.bmp` and let the importer read it back: the picture was stored twice.) Frees: moving ovl.c's and ovl2.c's
@@ -93,3 +93,11 @@ string constants into their banks (`#pragma constseg`) gave back ~500 bytes of t
 Checked in JNext only (`--esp`, tools/static_server.py): 4 of 5 games found, the fifth reported as not on the server, the EDIT
 variant, and no module (a long "Starting WiFi..." and no art). Not tried on a real Next. Not done: runs of several pictures in one
 request (a request is ~0.2 s, 3 s for a failed connect; see Result 3), filling a game whose title differs from the server's.
+
+## The index copy (shelf.d/shelf.net)
+
+Header: "SNT1", u16 count, u32 check; then the index's entries as the server has them. A run first asks for `art.idx` bytes 0-7 (the
+count) and makes the check from the total size and a hash of the answer's `ETag` and `Last-Modified` lines. If it equals the
+copy's, the pictures' places are looked up in the copy; otherwise the whole index is read (480 entries a request) into a new copy,
+whose header is written last so that a copy cut short is never believed. A server that sends neither header is checked by size
+alone. The code that lists the games and sorts them by key moved to ovl2.c (`ov_collect`) to make room in ovl3.

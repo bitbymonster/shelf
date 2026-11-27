@@ -2339,11 +2339,14 @@ static void edit_done(uint8_t r)
  * comes goes straight into the atlas (art_put), as a game's own loading screen does: no .bmp is kept. */
 static void net_get(uint16_t only)
 {
+    uint16_t n;
     if (imp_active)
         imp_abort(); /* the pass uses the importer's buffers */
     pv_state = 0;
+    far_map(PG_OVL2);
+    n = ov_collect(base_cur, cur_count, only);
     far_map(PG_NET);
-    ov_net(base_cur, cur_count, only, home);
+    ov_net(base_cur, n, home);
     imp_idle = 0;
     draw_bars();
 }

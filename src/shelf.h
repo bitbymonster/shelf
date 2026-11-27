@@ -118,6 +118,28 @@ uint8_t pic_path(uint8_t k, char *dp);
 uint8_t ends_with(const char *s, const char *ext);
 void ov_pic_pick(void); /* ovl2.c: step the dialog's picture */
 uint8_t art_put(uint16_t e);       /* store ART_THUMB as game e's picture in the atlas */
-uint16_t ov_net(uint8_t base, uint16_t count, uint16_t only, const char *home); /* ovl3.c: the get-art pass */
+uint16_t ov_net(uint8_t base, uint16_t listed, const char *home); /* ovl3.c: the get-art pass, for the games ov_collect listed */
+uint16_t ov_collect(uint8_t base, uint16_t count, uint16_t only); /* ovl2.c: list the games that want a picture (at MMU0); how many */
+
+/* the list the get-art pass works from: page 79 mapped at $0000, 8 bytes each from $0020 */
+#define PG_LIST 79
+#define PG_ART_S 51 /* the atlas's stamps (far.h) */
+#define ROM 0xff
+#define LIST ((struct want *)0x0020)
+#define MAXW 1020
+struct want {
+    uint32_t key; /* tkey of the title */
+    uint16_t ent; /* the entry */
+    uint16_t pic; /* its picture's number in art.pak, NONE if the server has none */
+};
+struct ent_head { /* an entry's fields as far as the pass reads them (struct entry in main.c) */
+    char title[LFN_SHOW + 1];
+    uint16_t dir, last, count, art, rank;
+    char file[9];
+    uint16_t stime, sdate;
+    uint32_t key;
+    uint16_t h16, fdate, spare;
+};
+
 
 void imp_acc(void); /* ovl2.asm: add imp_a_n pixels (imp_a_bpp bytes each, from imp_a_src) to the accumulators */
