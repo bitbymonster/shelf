@@ -49,7 +49,7 @@ _Static_assert(sizeof(struct cus) == 112, "struct cus is 112 bytes: ec and edit_
 #define gnames ((char *)0x5080)       /* GROUPS * GNAME = 156: the groups' names ("" = unused) */
 #define gnew ((char *)0x4ef0)         /* 16: a group's name being typed in the dialog */
 #define edit_old (*(struct cus *)0x5190) /* 112: the working copy as the dialog opened it */
-extern uint16_t gcount[GROUPS + 1];  /* how many games are in each group; the last: in none */
+#define gcount ((uint16_t *)0x4cf0)  /* how many games are in each group; the last: in none */
 extern uint8_t grp_f;                /* the group shown: 0 = all, 1-GROUPS, or GRP_NONE: the games in no group */
 #define GRP_NONE (GROUPS + 1)
 extern uint8_t gtyping;              /* the dialog's group field is a name being typed */
@@ -105,6 +105,6 @@ struct bars {
     uint16_t view_count, cur_count, rd, count;
     uint8_t rev, flen, busy, has; /* busy 1 scanning, 2 importing */
 };
-extern struct bars bars;
+#define bars (*(struct bars *)0x4d0a) /* 18 bytes */
 
 void imp_acc(void); /* ovl2.asm: add imp_a_n pixels (imp_a_bpp bytes each, from imp_a_src) to the accumulators */

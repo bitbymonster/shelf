@@ -395,8 +395,13 @@ uint8_t dlg_char(uint8_t c)
     }
     if (edit_field == 4) { /* a new group's name: only once LEFT/RIGHT have come to "new" */
         n = strlen(gnew);
-        if (!gtyping)
-            return 0;
+        if (!gtyping) {
+            if (ec.group || c < ' ' || c > 126 || !grp_free()) /* from "(none)", typing starts a new tag */
+                return 0;
+            gtyping = 1;
+            gnew[0] = 0;
+            n = 0;
+        }
         if (n < GNAME - 1 && c >= ' ' && c < 127) {
             gnew[n] = c;
             gnew[n + 1] = 0;
@@ -478,7 +483,7 @@ void ov_bars(void)
         strcat(buf, " (reversed)");
     tm_text(14, 0, buf, T_BAR, 36);
     grp_label(buf); /* the group shown (GRAPH changes it) */
-    tm_text(52, 0, buf, grp_f ? T_HILITE : T_DIM, 28);
+    tm_text(47, 0, buf, grp_f ? T_HILITE : T_DIM, 28);
     strcpy(buf, "find: ");
     strcat(buf, bars.filter);
     strcat(buf, "_");
@@ -497,7 +502,7 @@ void ov_bars(void)
     else if (bars.busy)
         tm_text(64, 1, "importing art...", T_BAR, 16);
     tm_text(0, 2, BUILD_LABEL, T_DIM, 12); /* which build this is, under the logo */
-    tm_text(14, 2, "ENTER launch  EDIT edit  GRAPH tag  TRUE VID sort  INV VID flip", T_DIM, 66);
+    tm_text(14, 2, "EXTEND favourite   EDIT detail  GRAPH tags   TRUE VID/INV VID sort", T_DIM, 66);
     /* the footer: where the selected game is, and how often it was played */
     if (bars.has) {
         tm_text(0, 3, bars.dir[0] ? bars.dir : ".", T_BAR, 44);

@@ -154,11 +154,13 @@ void video_wait_frame(void)
 #define PAT_HBAR 1
 #define PAT_VBAR 2
 #define PAT_BLACK 3
+#define PAT_LED 7 /* the red light: 2x2 pixels, sprite palette entry 255 */
 #define PAT_LOGO 4 /* 4-6: the logo, three 16x16 pieces, 8 bits, palette entries 4 up (in bank 40, after the tiles) */
 #define SPR_FRAME 0
 #define SPR_BARS 8 /* 8-16: three bars for the header (two high) and one for the footer */
 #define SPR_MARGINS 17
 #define SPR_LOGO 23
+#define SPR_LED 26
 #define LOGO_OFF 3072 /* in the tile pages: a count, the colours (padded to 32 bytes), the patterns */
 #define SPR_TRANSP 0xe3
 
@@ -170,6 +172,15 @@ static void sprite(uint8_t n, uint16_t x, uint8_t y, uint8_t a2, uint8_t pattern
     ZXN_WRITE_REG(NR_SPR_A2, a2 | (uint8_t)(x >> 8));
     ZXN_WRITE_REG(NR_SPR_A3, 0xc0 | pattern); /* visible, attribute 4 follows */
     ZXN_WRITE_REG(NR_SPR_A4, a4);
+}
+
+static void sprite_hide(uint8_t n);
+void video_led(uint8_t on)
+{
+    if (on)
+        sprite(SPR_LED, 0, 0, 0, PAT_LED, 0);
+    else
+        sprite_hide(SPR_LED);
 }
 
 static void sprite_hide(uint8_t n)
@@ -216,12 +227,17 @@ static void sprites_init(void)
     pattern_upload(PAT_VBAR, pat);
     memset(pat, 3, 256);
     pattern_upload(PAT_BLACK, pat);
+    memset(pat, SPR_TRANSP, 256);
+    pat[0] = pat[1] = pat[16] = pat[17] = 255;
+    pattern_upload(PAT_LED, pat);
     ZXN_WRITE_REG(NR_PAL_CTRL, 0x20); /* sprites, first palette */
     ZXN_WRITE_REG(NR_PAL_INDEX, 1);
     ZXN_WRITE_REG(0x41, 0x00);         /* 1: the bar colour: black */
     ZXN_WRITE_REG(0x41, 0xfc);         /* 2: the frame colour, which video_frame_colour() pulses */
     ZXN_WRITE_REG(0x41, 0x00);         /* 3: black */
     far_map(PG_TILES); /* the logo: patterns and colours come from the tile bank */
+    ZXN_WRITE_REG(NR_PAL_INDEX, 255);
+    ZXN_WRITE_REG(0x41, 0xe0); /* the light: red */
     ZXN_WRITE_REG(NR_PAL_INDEX, 4);
     for (i = 0; i < FAR_WIN[LOGO_OFF]; i++)
         ZXN_WRITE_REG(0x41, FAR_WIN[LOGO_OFF + 1 + i]);
@@ -249,16 +265,15 @@ static void fbar(uint8_t n, int16_t x, int16_t y, uint8_t a2, uint8_t pattern, u
 
 void video_frame(int16_t x, int16_t y)
 {
-    /* top, bottom (mirrored so the thick edge is at the bottom): 4x wide, overlapping in the middle */
-    fbar(0, x, y, 0x00, PAT_HBAR, 0x10);
-    fbar(1, x + 16, y, 0x00, PAT_HBAR, 0x10);
-    fbar(2, x, y + 48, 0x04, PAT_HBAR, 0x10);
-    fbar(3, x + 16, y + 48, 0x04, PAT_HBAR, 0x10);
-    /* left, right (X mirrored): 2x tall */
-    fbar(4, x, y, 0x00, PAT_VBAR, 0x02);
-    fbar(5, x, y + 32, 0x00, PAT_VBAR, 0x02);
-    fbar(6, x + 64, y, 0x08, PAT_VBAR, 0x02);
-    fbar(7, x + 64, y + 32, 0x08, PAT_VBAR, 0x02);
+    /* per bar: x and y from the cell's corner, attribute 2, pattern, attribute 4. Top and bottom (mirrored so the thick
+     * edge is at the bottom): 4x wide, overlapping in the middle; left and right (X mirrored): 2x tall. */
+    static const uint8_t fb[8][5] = {
+        {0, 0, 0x00, PAT_HBAR, 0x10}, {16, 0, 0x00, PAT_HBAR, 0x10}, {0, 48, 0x04, PAT_HBAR, 0x10}, {16, 48, 0x04, PAT_HBAR, 0x10},
+        {0, 0, 0x00, PAT_VBAR, 0x02}, {0, 32, 0x00, PAT_VBAR, 0x02}, {64, 0, 0x08, PAT_VBAR, 0x02}, {64, 32, 0x08, PAT_VBAR, 0x02}};
+    const uint8_t *t = fb[0];
+    uint8_t n;
+    for (n = 0; n < 8; n++, t += 5)
+        fbar(n, x + t[0], y + t[1], t[2], t[3], t[4]);
 }
 
 void video_frame_hide(void)

@@ -31,6 +31,7 @@ void video_done(void); /* put back what video_init changed; call before handing 
 extern uint8_t tm_dy; /* the text's drop below the panels, in pixels (the edit dialog sets it to 0) */
 void video_set_scroll(uint16_t s);
 void video_wait_frame(void);
+void video_led(uint8_t on); /* the red light at the top left (SD card writes) */
 uint8_t video_tick(void); /* true once per video frame */
 
 /* The selection frame: a rectangle round the 80x64 cell whose top left is at (x,y) on screen, drawn

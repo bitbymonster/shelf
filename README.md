@@ -32,7 +32,7 @@ Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `
 | EDIT | the edit screen for the selected game (below) |
 | ENTER | launch (records last-launched and launch count in `shelf.d/shelf.dat` first) |
 
-The selected tile has a sliding, pulsing frame made of sprites. GRAPH shows the next tag.
+The selected tile has a sliding, pulsing frame made of sprites. GRAPH shows the next tag; the tag shown and the sort order are remembered (in `shelf.d/shelf.dat`, when a game is launched) and come back next time. A small red light at the top left of the screen is lit while Shelf writes to the card.
 
 **Edit dialog** (EDIT): a box in the middle of the screen with a list of things to change; UP/DOWN move through it.
 
@@ -48,7 +48,7 @@ The selected tile has a sliding, pulsing frame made of sprites. GRAPH shows the 
   Useful for a screenshot that is not named like the game. It is imported at once, and the preview shows the new picture.
 - **Colour**: LEFT/RIGHT choose the tile's panel colour (eight).
 - **Tag**: LEFT/RIGHT choose none, one of the tags that have games in them, or *new*, and then typing makes a new
-  tag (up to 12, names of 12 characters; a tag with no games disappears and its place can be used again). The header shows
+  tag (from *(none)* you can just start typing) (up to 12, names of 12 characters; a tag with no games disappears and its place can be used again). The header shows
   which tag GRAPH has selected.
 
 ENTER, EDIT or joystick fire keep the changes, BREAK puts everything back. They are saved in `shelf.d/shelf.cus` (up to 1024 games); the

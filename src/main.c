@@ -25,6 +25,9 @@
 #include "shelf.h"
 #include "version.h"
 
+static volatile uint8_t led_hold, led_shown; /* the red light: lit while this counts down (frames), kept up by every write */
+#define LED (led_hold = 4) /* writes to the card light the red light (a few frames each) */
+
 #define PG_OVL 83 /* bank 41's upper half: ovl.c, assembled at $E000 and paged into the window while it runs */
 #define PG_OVL2 81 /* bank 40's upper half: ovl2.c, the same */
 #define MAX_ENTRIES 1024
@@ -121,6 +124,7 @@ typedef char assert_skey_size[sizeof(struct skey) == 41 ? 1 : -1];
 #define le (*(struct entry *)0x4fb0)       /* 64: launch */
 #define ldbuf ((char *)0x4ff0)             /* 32: launch's folder path */
 #define cmdbuf ((char *)0x5010)            /* 18: launch's command */
+#define fbuf ((char *)0x4d1c)             /* FILTER_MAX + 1: what is typed to narrow the list (zeroed at start) */
 #define home ((char *)0x5030)              /* 48: the folder Shelf started in; a failed launch may leave us elsewhere */
 #define scan_path ((char *)0x5060)         /* 32: the folder being scanned */
 #define imp_redo ((uint8_t *)0x5220)       /* 128: bit set: import this picture again (its crop or file changed) */
@@ -260,7 +264,7 @@ uint8_t imp_open_sl2(uint32_t *offp);
 uint8_t imp_step(void);
 void dlg_rect(void);
 void ov_bars(void);
-uint8_t ov_matches(const char *filter, const char *title);
+uint8_t ov_matches(const char *f, const char *title);
 void ov_data_dir(const char *dir, char *buf);
 void grp_next(void);
 void grp_account(uint8_t keep);
@@ -483,6 +487,8 @@ static uint8_t far_io(uint8_t h, uint8_t pg, uint16_t off, uint16_t len, uint8_t
     while (len) {
         n = len > 4096 ? 4096 : len;
         far_map(pg);
+        if (write)
+            LED;
         if ((write ? esx_f_write(h, FAR_WIN + off, n) : esx_f_read(h, FAR_WIN + off, n)) != n)
             return 0;
         off += n;
@@ -676,6 +682,8 @@ static void state_load(void)
     if (st.sort < SORT_N) {
         sort_mode = st.sort;
         sort_rev = st.rev & 1;
+        if ((st.rev >> 1) <= GRP_NONE)
+            grp_f = st.rev >> 1; /* the tag shown last time (dropped by rebuild_view if nobody has it now) */
     }
 }
 
@@ -684,7 +692,7 @@ static void state_save(void)
     uint8_t h;
     memcpy(st.magic, "SHL4", 4);
     st.sort = sort_mode;
-    st.rev = sort_rev;
+    st.rev = sort_rev | (grp_f << 1);
     go_home();
     h = esx_f_open(F_DAT, ESX_MODE_W | ESX_MODE_OPEN_CREAT_TRUNC);
     if (h == 0xff)
@@ -753,7 +761,6 @@ static void note_launch(uint32_t key)
 #define CUS_PER_PG 73 /* records of 112 bytes in a page (8176 of 8192 bytes) */
 #define SAVE_SYS 7680 /* in page PG_CUS: the system variables the interrupt table overwrites (rt_start) */
 static uint16_t cus_n;
-uint16_t gcount[GROUPS + 1];
 uint8_t grp_f, gtyping; /* the groups: members of each, the one shown, and the dialog's typing */
 
 /* what attach_all and the dialog put in an entry's `spare` */
@@ -976,6 +983,7 @@ static void art_create(void)
     memset(ART_THUMB, 0, ART_BYTES);
     while (left) { /* the tables, zeroed, so the pictures that follow are appended not seeked to */
         n = left > ART_BYTES ? ART_BYTES : (uint16_t)left;
+        LED;
         esx_f_write(art_fh, ART_THUMB, n);
         left -= n;
     }
@@ -985,7 +993,7 @@ static void art_create(void)
 /* ---- the view: which entries show, in which order ----
  * `order` lists every entry in the current sort order (sorting is the slow part, and only needed when
  * the sort, the favourites or the library change); `view` is `order` filtered by what has been typed
- * (cheap, so it can be redone at every key). Both are in the index page. Typing builds `filter`; every
+ * (cheap, so it can be redone at every key). Both are in the index page. Typing builds the filter; every
  * space-separated word of it must appear in the title as a subsequence (so "mnr" finds "Manic Miner"),
  * in any case. */
 #define FILTER_MAX 24
@@ -994,7 +1002,6 @@ static void art_create(void)
 #define KEY_TMP 6144
 #define IDX_VIEW 0     /* in page PG_IDX */
 static uint16_t view_count;
-static char filter[FILTER_MAX + 1];
 static uint8_t flen;
 
 static uint16_t *idx_arr(uint8_t page, uint16_t off) /* in the window */
@@ -1246,7 +1253,7 @@ static void rebuild_view(uint16_t keep, uint8_t resort)
                 if ((p->spare & SP_NAME) && (c = cus_find(p->key)) != 0)
                     strcpy(nm, c->name);
                 far_map(PG_OVL);
-                if (ov_matches(filter, nm))
+                if (ov_matches(fbuf, nm))
                     VIEW(view_count++) = e;
             }
         }
@@ -1466,6 +1473,7 @@ static uint8_t imp_start(uint16_t e, uint8_t pv)
          * the picture's room now (at the very end of the file) and fill it in afterwards. */
         memset(ART_THUMB, 0, ART_BYTES);
         esx_f_seek(art_fh, ART_DATA_OFF + (uint32_t)imp_rec * ART_BYTES, ESX_SEEK_SET);
+        LED;
         if (esx_f_write(art_fh, ART_THUMB, ART_BYTES) != ART_BYTES) {
             imp_fail();
             return 0;
@@ -1491,6 +1499,7 @@ static void imp_finish(void)
     stamp[0] = imp_ent.stime;
     stamp[1] = imp_ent.sdate;
     esx_f_seek(art_fh, ART_KEYS_OFF + (uint32_t)imp_rec * ART_TITLE, ESX_SEEK_SET);
+    LED;
     esx_f_write(art_fh, title, ART_TITLE);
     esx_f_seek(art_fh, ART_STAMPS_OFF + (uint32_t)imp_rec * 4, ESX_SEEK_SET);
     esx_f_write(art_fh, stamp, 4);
@@ -1740,7 +1749,6 @@ static char *put_date(char *p, uint16_t d)
 
 /* What the header and footer show (src/ovl.c makes the text: the program has no room). Filled in here, where the
  * window is ours, then handed over. */
-struct bars bars;
 
 static void draw_bars(void)
 {
@@ -1748,7 +1756,7 @@ static void draw_bars(void)
     struct rec *r;
     bars.sortname = sort_names[sort_mode];
     bars.rev = sort_rev;
-    bars.filter = filter;
+    bars.filter = fbuf;
     bars.flen = flen;
     bars.view_count = view_count;
     bars.cur_count = cur_count;
@@ -1821,7 +1829,7 @@ static uint8_t scan_key(void)
 #define FX_MOVE 1
 #define FX_TYPE 6
 #define FX_LAUNCH 11
-static const uint8_t snd_data[] = {0, 110, 6, 110, 3, 0, 160, 5, 160, 2, 0, 200, 8, 150, 8, 110, 7, 80, 6, 60, 4, 60, 2, 0};
+static const uint8_t snd_data[] = {0, 110, 13, 110, 8, 0, 160, 11, 160, 6, 0, 200, 15, 150, 15, 110, 14, 80, 12, 60, 9, 60, 5, 0};
 static volatile uint8_t snd_p;
 
 static void ay(uint8_t reg, uint8_t v)
@@ -1901,6 +1909,12 @@ void rt_tick(void)
         frame_ly = vy;
         frame_lp = scroll_px;
     }
+    if (led_hold) {
+        led_hold--;
+        if (!led_shown)
+            video_led(led_shown = 1);
+    } else if (led_shown)
+        video_led(led_shown = 0);
     z80_outp(0x243b, sel);
 }
 
@@ -2418,6 +2432,7 @@ void main(void)
     scan_begin();
     draw_all();   /* an empty shell while the cache loads... */
     rt_start();  /* from here the keys, the scroll and the selection frame run from the interrupt */
+    fbuf[0] = 0;
     far_map(PG_OVL);
     ov_data_dir(home, (char *)ebuf);
     idx_load();   /* ...then the last known list, drawn at once... */
@@ -2474,14 +2489,14 @@ void main(void)
             refresh_view(1);
         }
         if (pressed & K_DELETE && flen) {
-            filter[--flen] = 0;
+            fbuf[--flen] = 0;
             snd_p = FX_TYPE;
             refresh_view(0);
         }
         if (pressed & K_BREAK) {
             if (flen) { /* clear the filter... */
                 flen = 0;
-                filter[0] = 0;
+                fbuf[0] = 0;
                 refresh_view(0);
             } else if (!scanning) { /* ...or, with none, rescan the folders */
                 scan_begin();
@@ -2502,13 +2517,13 @@ void main(void)
             else if (c == 13 && view_count)
                 launch_selected();
             else if (c > ' ' && c < 127 && flen < FILTER_MAX) {
-                filter[flen++] = c;
+                fbuf[flen++] = c;
                 snd_p = FX_TYPE;
-                filter[flen] = 0;
+                fbuf[flen] = 0;
                 refresh_view(0);
-            } else if (c == ' ' && flen && filter[flen - 1] != ' ' && flen < FILTER_MAX) {
-                filter[flen++] = ' ';
-                filter[flen] = 0;
+            } else if (c == ' ' && flen && fbuf[flen - 1] != ' ' && flen < FILTER_MAX) {
+                fbuf[flen++] = ' ';
+                fbuf[flen] = 0;
                 draw_bars();
             }
         }
