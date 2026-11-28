@@ -19,7 +19,8 @@ GETTING STARTED
    Up to 1024 games in up to 1024 folders.
 2. Run SHELF.NEX from the browser.
 3. The first time, Shelf reads all the folders, which can take
-   a while. Next time it starts at once with what it remembers. To look again for new or removed games: BREAK
+   a while. Next time it starts at once with what it
+   remembers. To look again for new or removed games: BREAK
    (with nothing typed in the filter).
 
 Shelf makes a folder called SHELF.D next to itself and keeps its
