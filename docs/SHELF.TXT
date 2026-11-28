@@ -1,0 +1,174 @@
+SHELF
+A game library for the ZX Spectrum Next
+================================================================
+
+Shelf looks through your SD card for NEX games and shows them as
+a grid of little pictures, like a shelf of boxes. Pick one and
+Shelf starts it. You can filter, sort, tag and rename games, and
+give them pictures. Shelf does not replace NextZXOS: it is just a
+NEX that you run, and it keeps its own files beside itself.
+
+Shelf only shows games that are .NEX files.
+
+
+GETTING STARTED
+---------------
+
+1. Put SHELF.NEX in the top folder of your games: all the folders
+   below it (four levels deep) are searched for .NEX files.
+   Up to 1024 games in up to 1024 folders.
+2. Run SHELF.NEX from the browser.
+3. The first time, Shelf reads all the folders, which can take
+   a while. Next time it starts at once with what it remembers. To look again for new or removed games: BREAK
+   (with nothing typed in the filter).
+
+Shelf makes a folder called SHELF.D next to itself and keeps its
+files there: SHELF.IDX (what it found on the card), SHELF.DAT
+(last played and how often), SHELF.CUS (your changes), SHELF.ART
+(the pictures) and SHELF.NET (a list from the picture server).
+They can all be deleted; Shelf makes them again. Your games' own
+files are never changed.
+
+A small red light at the top left of the screen is lit while
+Shelf is writing to the card.
+
+
+KEYS
+----
+
+  Cursors         move round the grid
+  Joystick        directions move, fire starts the game
+  ENTER           start the game
+  Letters, digits, space
+                  filter: type part of a name. Each word must
+                  appear in the name in order, not necessarily
+                  together: "mnr" finds "Manic Miner".
+  DELETE          remove the last letter of the filter
+  BREAK           clear the filter; with none, look for games
+                  again
+  GRAPH           show the next tag: all games, then each tag
+                  that has games, then "none" (games with no
+                  tag), then all again
+  EXTEND          make the game a favourite (red heart) or not.
+                  Favourites come first
+  TRUE VIDEO      next sort order: name, last played, most
+                  played, folder, recently added
+  INV VIDEO       reverse the order
+  EDIT            change the game's name, picture, colour and
+                  tag (below)
+  CAPS LOCK       get pictures from the internet (below)
+
+The selected game has a moving frame round it. The tag showing
+and the sort order are remembered when you start a game.
+
+A name like ManicMiner.nex is shown as "Manic Miner".
+
+
+CHANGING A GAME (EDIT)
+----------------------
+
+Press EDIT on a game. UP and DOWN move through the list of
+things; LEFT and RIGHT change the one you are on.
+
+  Name     Type a new name (DELETE removes a letter; CAPS SHIFT
+           for capitals). The file on the card keeps its name.
+  Picture  Choose which part of the picture is used. The whole
+           picture is shown at the right with the part that
+           will be used outlined. LEFT/RIGHT slide it across;
+           CAPS SHIFT + UP/DOWN slide it up and down; K makes
+           it smaller (zoom in) and J bigger.
+  Source   Where the picture comes from. LEFT/RIGHT choose:
+             automatic       a .BMP file if there is one, else
+                             a picture from the internet, else
+                             the game's own loading screen
+             loading screen  the game's own loading screen,
+                             whatever else there is
+             file            a picture file you choose
+           CAPS LOCK here fetches this game's picture from the
+           internet.
+  File     (only when Source is "file"; UP/DOWN reach it)
+           LEFT/RIGHT go through the .BMP files nearby.
+  Colour   The colour of the game's tile (eight to choose from).
+  Tag      LEFT/RIGHT choose none, a tag you already have, or
+           "new"; then type a name for a new tag (up to 12 tags
+           with 12 letters each). A tag nobody uses is dropped.
+
+ENTER or EDIT keeps your changes. BREAK puts everything back as
+it was.
+
+
+PICTURES
+--------
+
+Each game gets the first of these that exists:
+
+ 1. A .BMP picture beside the game, with the same name:
+    "Manic Miner.bmp" next to "Manic Miner.nex". Shelf reads it
+    in the background (the header says "importing
+    art...") and again if you change the file. 8, 24 or 32 bit
+    uncompressed BMPs, up to 2048 pixels square. A picture that
+    is not twice as wide as tall is cut to that shape.
+ 2. A .BMP in a folder called ART: inside the game's folder, or
+    one ART folder next to SHELF.NEX for every game.
+ 3. A picture from the internet (below).
+ 4. The game's own loading screen, if it has one that Shelf can
+    read (256x192 Layer 2, ULA, or LoRes). Many are the
+    publisher's logo, which is why it comes after the internet.
+ 5. Otherwise a coloured tile.
+
+.SL2 files (the screenshots the NMI menu saves) work like .BMP
+files, in the same places. If a game has both, the .BMP is used.
+
+Shelf shows each picture at 72 x 36 pixels. A big picture is
+cropped and shrunk to that; in EDIT you choose which part.
+
+
+PICTURES FROM THE INTERNET
+--------------------------
+
+Press CAPS LOCK in the list to fetch pictures for all the games
+that only have a coloured tile or only their own loading screen.
+In EDIT, CAPS LOCK fetches the picture for the game you are
+editing (your changes are kept and the screen closes).
+
+You need the WiFi module joined to a network: set that up first
+with NextZXOS (the .WIFI program or its menu). The bottom of the
+screen shows how far it has got; BREAK stops after the picture it
+is on. The screen is frozen while a picture comes in (a few
+seconds each at most).
+
+The pictures come from a list kept on the web (bitby.monster).
+Games are found by name: capitals, spaces and punctuation do not
+matter ("Manic Miner", "ManicMiner" and "manic_miner" are the
+same). A game is not found if its name is different to what the
+list has. A picture you chose yourself in EDIT, or a .BMP of your
+own, is never replaced.
+
+Shelf keeps a copy of the list in SHELF.D (SHELF.NET), so after
+the first time it only asks the server whether anything has
+changed.
+
+Anyone can add pictures, for games the list does not have yet:
+see https://github.com/bitbymonster/shelf-art . Title cards and
+screenshots are what we want.
+
+
+IF SOMETHING GOES WRONG
+-----------------------
+
+- "No WiFi module answers": the module is not fitted or not
+  working. "WiFi has no network": join one with .WIFI first.
+- "N pictures saved, M not on the server": the list has nothing
+  under those names. Give the game a .BMP, or choose a picture
+  in EDIT.
+- A strange list of games after moving files about: press BREAK
+  to look again. If it still looks wrong, delete the SHELF.D
+  folder and run Shelf again.
+
+
+THE SMALL PRINT
+---------------
+
+Shelf was written for the ZX Spectrum Next. The picture list is
+screenshots of games; if one of yours is there and you want it
+removed, open an issue at the address above.
