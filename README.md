@@ -61,6 +61,10 @@ file name on the card is never touched, and sorting and filtering still use it.
 
 A file name in CamelCase is shown with spaces ("ManicMiner.nex" is "Manic Miner"); a picture called `ManicMiner.bmp` still matches.
 
+## Licence
+
+`lib/zxnet` (the WiFi HTTP code, from the Candy Crisis port) is under the MIT licence: see `lib/zxnet/LICENSE`.
+
 ## Library size
 
 Up to 1024 games in up to 1024 folders (four levels deep). The library lives in banked memory pages, not in the
