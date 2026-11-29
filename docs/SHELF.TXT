@@ -196,6 +196,7 @@ IF SOMETHING GOES WRONG
 THE SMALL PRINT
 ---------------
 
-Shelf was written for the ZX Spectrum Next. The pictures on the
-list are screenshots of games; if one of yours is there and you'd
+Shelf was written for the ZX Spectrum Next, and it's free to
+use and share under the MIT licence. The pictures on the list
+are screenshots of games; if one of yours is there and you'd
 like it taken down, just open an issue at the address above.

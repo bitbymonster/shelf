@@ -4,7 +4,9 @@ A game library front-end for the ZX Spectrum Next. It scans a directory for laun
 shows them as a thumbnail grid you can filter, sort and tag, and hands over to the one you
 pick. It does not replace NextZXOS. It is just a NEX that runs and keeps its data alongside.
 
-Status: research and a handover spike. See [docs/RESEARCH.md](docs/RESEARCH.md).
+Status: version 0.1, working and used on a real Next. For people using it there is a short guide, [docs/SHELF.TXT](docs/SHELF.TXT), which
+`make dist` bundles with the NEX. [docs/RESEARCH.md](docs/RESEARCH.md) is the research from the start of the project (how a NEX hands over to
+another, memory layout...): useful background, but written before Shelf existed and not kept up to date. This README says what Shelf does now.
 
 ## Build and try
 
@@ -15,7 +17,8 @@ make dist           # build/shelf.zip: SHELF.NEX and SHELF.TXT (docs/SHELF.TXT, 
 make run            # JNext with test/games served as the SD card
 ```
 
-Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `make run`, JNext.
+Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `make run`, JNext. The tools in `tools/` are Python 3 (some need
+Pillow: `pip install pillow`). `make NET_HOST=... NET_PORT=... NET_DIR=...` builds one that fetches pictures from another server (Network art, below).
 
 ## Keys
 
@@ -27,7 +30,7 @@ Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `
 | BREAK | clear the filter; with none, save what is remembered and leave (a soft reset of the Next). The folders are read again, in the background, every time Shelf starts |
 | joystick | directions move, fire launches |
 | GRAPH | show the next tag: all games, each tag that has games in it, then "none" (the games with no tag, shown once any game is tagged), then all again |
-| CAPS LOCK | get pictures online (below) for the games that have none; in the edit screen, for that game |
+| CAPS LOCK | get pictures online (below) for the games that have none, or only their loading screen; in the edit screen, for that game |
 | EXTEND | toggle the selected game as a favourite: favourites are pinned to the top (red heart badge), then the sort order applies |
 | TRUE VIDEO | next sort order: name, last played, most played, folder, recently added (by the file's date) |
 | INV VIDEO | reverse the sort order |
@@ -63,7 +66,8 @@ A file name in CamelCase is shown with spaces ("ManicMiner.nex" is "Manic Miner"
 
 ## Licence
 
-`lib/zxnet` (the WiFi HTTP code, from the Candy Crisis port) is under the MIT licence: see `lib/zxnet/LICENSE`.
+Shelf is under the MIT licence ([LICENSE](LICENSE)). `lib/zxnet` (the WiFi HTTP code, from the Candy Crisis port) is MIT too, with its own
+`lib/zxnet/LICENSE`.
 
 ## Library size
 
@@ -73,7 +77,7 @@ with (`test/big.jds`).
 
 ## Thumbnails
 
-Shelf keeps its own files (`shelf.idx` scan cache, `shelf.dat` history, `shelf.cus` your edits, `shelf.art` pictures) in a `shelf.d` folder next to `shelf.nex`; files from older versions are moved in on first run. Its pictures are in `shelf.art`: 72x36 per game, up to 1024.
+Shelf keeps its own files (`shelf.idx` scan cache, `shelf.dat` history, `shelf.cus` your edits, `shelf.art` pictures, `shelf.net` a copy of the picture server's index) in a `shelf.d` folder next to `shelf.nex`; files from older versions are moved in on first run. Its pictures are in `shelf.art`: 72x36 per game, up to 1024.
 
 A game's picture is the first of these that exists (the server's, fetched with CAPS LOCK, comes between 2 and 3: a loading screen is
 often a publisher's ident, so it is only used when the server has nothing):
@@ -111,7 +115,7 @@ the screen is frozen while one arrives (0.2-3 seconds each). Each picture goes s
 (`shelf.d/shelf.art`), like a game's own loading screen: no `.bmp` is kept, so nothing is stored twice. A `.bmp` you add later
 replaces it as usual.
 
-The server is plain http (`NET_HOST`, `NET_PORT`, `NET_DIR` in the Makefile: bitby.monster, 80, `/shelf-art/`: the GitHub Pages site of the public repo [bitbymonster/shelf-art](https://github.com/bitbymonster/shelf-art), whose pull requests add pictures and whose merges rebuild the files); it needs two static files
+The server is plain http (`NET_HOST`, `NET_PORT`, `NET_DIR` in the Makefile: bitby.monster, 80, `/shelf-art/`: the GitHub Pages site of the public repo [bitbymonster/shelf-art](https://github.com/bitbymonster/shelf-art), whose pull requests add pictures and whose merges rebuild the files: that is the place to send pictures for games it lacks); it needs two static files
 that `tools/mkpack.py OUTDIR --from PICTURES` makes from a folder of images named after the games (what `tools/shotart.py --out`
 writes will do): `art.idx` (a sorted list of title keys) and `art.pak` (the pictures), and it must answer `Range` requests with
 206 (GitHub Pages does). A title's key is the same whatever the spacing, case or punctuation of the name ("Manic Miner",
