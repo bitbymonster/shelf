@@ -24,7 +24,7 @@ Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `
 | cursors | move through the grid |
 | letters, digits, space | build the filter; each space-separated word must appear in the name shown on the tile (your own name, if you gave one) as a subsequence ("mnr" finds "Manic Miner") |
 | DELETE | remove the last filter character |
-| BREAK | clear the filter, or with none rescan the folders |
+| BREAK | clear the filter; with none, save what is remembered and leave (a soft reset of the Next). The folders are read again, in the background, every time Shelf starts |
 | joystick | directions move, fire launches |
 | GRAPH | show the next tag: all games, each tag that has games in it, then "none" (the games with no tag, shown once any game is tagged), then all again |
 | CAPS LOCK | get pictures online (below) for the games that have none; in the edit screen, for that game |

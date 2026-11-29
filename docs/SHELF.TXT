@@ -23,8 +23,9 @@ GETTING STARTED
 2. Run SHELF.NEX from the browser.
 3. The first time, it has to read all your folders, which can
    take a little while. After that it starts straight away with
-   what it remembered. Added or removed some games? Press BREAK
-   (with nothing typed in the search) and it'll look again.
+   what it remembered, and checks the card again in the
+   background every time. Added or removed some games? Nothing
+   to do: they'll turn up (or vanish) as it goes.
 
 Shelf makes a folder called SHELF.D next to itself and keeps its
 files in there:
@@ -50,13 +51,17 @@ KEYS
   Joystick        directions move, fire starts the game
   ENTER           start the game
   Letters, digits, space
-                  search: just start typing part of a name.
-                  Each word has to turn up in the name, in
-                  order, but not necessarily next to each
-                  other: "mnr" finds "Manic Miner".
+                  search: just start typing. The letters you
+                  type have to appear in the name in that
+                  order, but not next to each other: "mnr"
+                  finds "Manic Miner". Press space to start
+                  another bunch of letters; each bunch is
+                  looked for separately, anywhere in the
+                  name, so "min man" finds it too.
   DELETE          rub out the last letter you typed
   BREAK           clear the search; if it's already empty,
-                  look for games again
+                  save and quit (the Next resets, so you're
+                  back at the NextZXOS menu)
   GRAPH           show the next tag: all games, then each tag
                   that has games in it, then "none" (the games
                   with no tag), then back to all
@@ -182,9 +187,10 @@ IF SOMETHING GOES WRONG
 - "N pictures saved, M not on the server": the list doesn't
   have anything under those names. Give the game a .BMP, or
   pick a picture in EDIT.
-- The list looks odd after you've moved things around: press
-  BREAK to have another look. Still wrong? Delete the SHELF.D
-  folder and run Shelf again, it'll start fresh.
+- The list looks odd after you've moved things around: it
+  checks the card every time it starts, so quit (BREAK) and run
+  it again. Still wrong? Delete the SHELF.D folder and run
+  Shelf again, it'll start fresh.
 
 
 THE SMALL PRINT

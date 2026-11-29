@@ -2126,6 +2126,25 @@ static void launch(void)
     rt_start();
 }
 
+/* BREAK with nothing typed: what is remembered (the tag, the sort) is saved and the Next is soft reset, which is how it leaves
+ * a NEX that has nothing to hand over to. */
+static void quit_shelf(void)
+{
+    imp_abort();
+    scan_abort();
+    state_save();
+    if (art_fh != 0xff)
+        esx_f_close(art_fh);
+    rt_stop();
+    far_done();
+    video_done();
+    keys_give_back();
+    intrinsic_ei();
+    ZXN_WRITE_REG(0x02, 1); /* NR 0x02 bit 0: soft reset */
+    for (;;)
+        ;
+}
+
 /* ENTER or the joystick's fire button. launch() returns only if it failed. */
 static void launch_selected(void)
 {
@@ -2507,10 +2526,8 @@ void main(void)
                 flen = 0;
                 fbuf[0] = 0;
                 refresh_view(0);
-            } else if (!scanning) { /* ...or, with none, rescan the folders */
-                scan_begin();
-                draw_bars();
-            }
+            } else
+                quit_shelf(); /* ...or, with none, save and leave */
         }
         if ((pressed & K_FIRE) && view_count)
             launch_selected();
