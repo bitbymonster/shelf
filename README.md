@@ -114,3 +114,10 @@ writes will do): `art.idx` (a sorted list of title keys) and `art.pak` (the pict
 "ManicMiner", "manic_miner"). Shelf keeps a copy of the index in `shelf.d/shelf.net` (8 bytes a title, read a piece at a time, so the list can be as long as
 you like). Each run asks the server for the index's first 8 bytes only, and the reply's size, `ETag` and `Last-Modified` say whether the
 file has changed: if not, the copy is used and no more of the index is fetched; if so, the copy is made again. Details and the measurements: [docs/art-fetch.md](docs/art-fetch.md).
+
+## Releases
+
+`tools/make_release.sh X Y` begins a release: the annotated tag `vX.Y.0` on main's last commit, and the branch `release_X_Y`
+from it, checked out (nothing is pushed). Builds on that branch are labelled X.Y.Z in the header, Z the commits since the tag
+(`tools/version.sh`); on other branches the label is BRANCH.COMMITS. A release's fixes are commits on its branch. Build from a
+clean tree (a + after the label means uncommitted changes), then `make dist` for `build/shelf.zip`.
