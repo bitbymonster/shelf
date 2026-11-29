@@ -13,7 +13,7 @@ another, memory layout...): useful background, but written before Shelf existed 
 ```
 make                # build/shelf.nex
 make test/games/BORDER.NEX   # a dummy game to launch
-make dist           # build/shelf.zip: SHELF.NEX and SHELF.TXT (docs/SHELF.TXT, the user guide) and nothing else
+make dist           # build/shelf.zip: SHELF.NEX, SHELF.TXT (docs/SHELF.TXT, the user guide) and LICENSE, nothing else
 make run            # JNext with test/games served as the SD card
 ```
 
