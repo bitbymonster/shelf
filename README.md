@@ -11,6 +11,7 @@ Status: research and a handover spike. See [docs/RESEARCH.md](docs/RESEARCH.md).
 ```
 make                # build/shelf.nex
 make test/games/BORDER.NEX   # a dummy game to launch
+make dist           # build/shelf.zip: SHELF.NEX and SHELF.TXT (docs/SHELF.TXT, the user guide) and nothing else
 make run            # JNext with test/games served as the SD card
 ```
 

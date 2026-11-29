@@ -39,6 +39,16 @@ build:
 run: build/shelf.nex
 	/Applications/jnext.app/Contents/MacOS/jnext --load build/shelf.nex --esxdos-stub --esxdos-stub-root test/games --esxdos-stub-writable
 
+# build/shelf.zip: what to give people: the NEX and the guide (docs/SHELF.TXT), nothing else (-X: no file attributes; no macOS
+# metadata: the files are zipped from a clean folder, and COPYFILE_DISABLE stops resource forks).
+dist: build/shelf.zip
+build/shelf.zip: build/shelf.nex docs/SHELF.TXT
+	rm -rf build/dist && mkdir -p build/dist
+	cp build/shelf.nex build/dist/SHELF.NEX
+	cp docs/SHELF.TXT build/dist/SHELF.TXT
+	rm -f $@ && cd build/dist && COPYFILE_DISABLE=1 zip -X -q ../shelf.zip SHELF.NEX SHELF.TXT
+	@unzip -l $@
+
 clean:
 	rm -rf build
 
