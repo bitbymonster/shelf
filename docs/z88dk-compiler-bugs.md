@@ -84,8 +84,8 @@ pattern with every register/operand combination its conditions allow and checks 
 
 - `docs/RESEARCH.md` §13 ("Gotcha, not understood"): driving `sprite()` from a loop over small const tables drew garbage; the same
   call with literal arguments worked. Shelf unrolled it. Worth re-testing against the peephole file: it may be the same family.
-- sdcc prints `warning 110: conditional flow changed by optimizer: so said EVELYN the modified DOG` for `src/ovl.c` line 74 (the
-  `dpad` function's padding loop). Not investigated; the code there works.
+- sdcc prints `warning 110: conditional flow changed by optimizer: so said EVELYN the modified DOG` for `src/ovl.c` line 74 (in
+  `dlg_draw`: the `for (i = 0; i < 22; i++) tm_clear_rect(...)` loop that clears the dialog). Not investigated; the code there works.
 - `for (uint8_t i = 0; i < 256; i++)` never ends: that is the C's fault (a uint8_t is never 256), not the compiler's. Listed because
   it looks like a compiler bug at first.
 
