@@ -1,6 +1,6 @@
 /* zxnet: HTTP downloads on the ZX Spectrum Next through its ESP-01 WiFi module (UART 0).
  *
- * Copyright (c) 2026 the Candy Crisis port's authors.  GPLv2 or later (see LICENSE).  Written for
+ * Copyright (c) 2026 the Candy Crisis port's authors.  MIT licence (lib/zxnet/LICENSE).  Written for
  * z88dk (sdcc, `+zxn`), with no dependencies on the game that first used it: copy this folder
  * (zxnet.h, zxnet.c) into a project and compile zxnet.c with it.
  *

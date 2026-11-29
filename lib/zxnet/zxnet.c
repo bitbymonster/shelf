@@ -1,5 +1,5 @@
 /* zxnet: HTTP downloads on the ZX Spectrum Next through its ESP-01 module.  See zxnet.h.
- * Copyright (c) 2026 the Candy Crisis port's authors.  GPLv2 or later (see LICENSE). */
+ * Copyright (c) 2026 the Candy Crisis port's authors.  MIT licence (lib/zxnet/LICENSE). */
 #include <arch/zxn.h>
 #include <stdint.h>
 #include <string.h>
