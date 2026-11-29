@@ -50,6 +50,10 @@ build/shelf.zip: build/shelf.nex docs/SHELF.TXT LICENSE
 	rm -f $@ && cd build/dist && COPYFILE_DISABLE=1 zip -X -q ../shelf.zip SHELF.NEX SHELF.TXT LICENSE
 	@unzip -l $@
 
+# Screen tests: JNext runs build/shelf.nex headless, keys are pressed by script and the screenshots' pixels are checked (test/ui_tests.py).
+test: build/shelf.nex
+	python3 test/ui_tests.py -v
+
 clean:
 	rm -rf build
 

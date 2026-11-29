@@ -15,6 +15,7 @@ make                # build/shelf.nex
 make test/games/BORDER.NEX   # a dummy game to launch
 make dist           # build/shelf.zip: SHELF.NEX, SHELF.TXT (docs/SHELF.TXT, the user guide) and LICENSE, nothing else
 make run            # JNext with test/games served as the SD card
+make test           # screen tests (test/ui_tests.py): JNext runs the NEX headless, keys are scripted, screenshots are checked
 ```
 
 Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `make run`, JNext. The tools in `tools/` are Python 3 (some need
