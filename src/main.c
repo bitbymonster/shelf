@@ -850,7 +850,7 @@ static void cus_save(void)
 
 /* ---- thumbnails ----
  * shelf.art is the atlas: one 72x36 picture per game, which Shelf reads and, from .bmp files beside
- * the games, also builds (tools/mkart.py can build one on a PC too). Layout:
+ * the games, also builds. Layout:
  *     0      "SAR4", u16 count, u8 72, u8 36
  *     8      ART_MAX titles, 32 bytes each: the game's file name without ".nex", padded with NULs
  *     32776  ART_MAX stamps, 4 bytes each: time and date of the .bmp the picture came from (0 = unknown)
@@ -1270,7 +1270,7 @@ static uint16_t selected_entry(void)
 
 /* ---- importing .bmp pictures ----
  * Reads an uncompressed 8-, 24- or 32-bit BMP of any size up to 2048 square, crops a 2:1 band from the top,
- * box-filters it to 72x36 and dithers it to RRRGGGBB (the same as tools/mkart.py). It is done a few
+ * box-filters it to 72x36 and dithers it to RRRGGGBB. It is done a few
  * source rows at a time, so the caller can carry on with other things between steps: nothing here
  * waits for the card for more than one small read or write. Each finished output row goes straight
  * to the atlas, so no picture-sized buffer is needed.
