@@ -371,8 +371,11 @@ uint8_t dlg_key(uint16_t k)
         while (ford[i] == 5 && ec.pic[0] < 2);
         f = ford[i];
     }
-    if (f != o) /* the focus moves: the field it leaves and the one it reaches are drawn again, and the hint */
-        dlg_dirty |= (o == 5 ? 64 : 1 << o) | (f == 5 ? 64 : 1 << f) | 32;
+    if (f != o) { /* the focus moves: the field it leaves and the one it reaches are drawn again, and the hint. (A table, not
+                   * (o == 5 ? 64 : 1 << o) | ...: sdcc 4.x loses that whole expression, and the highlight stopped following UP/DOWN.) */
+        static const uint8_t dirty_of[6] = {1, 2, 4, 8, 16, 64}; /* a field's bit in dlg_dirty */
+        dlg_dirty |= dirty_of[o] | dirty_of[f] | 32;
+    }
     edit_field = f;
     if (k & K_DELETE) { /* the character before the insertion point */
         if (f == 0 && edit_pos) {
