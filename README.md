@@ -61,7 +61,7 @@ The selected tile has a sliding, pulsing frame made of sprites. GRAPH shows the 
   which tag GRAPH has selected.
 
 ENTER, EDIT or joystick fire keep the changes, BREAK puts everything back. They are saved in `shelf.d/shelf.cus` (up to 1024 games); the
-file name on the card is never touched, and sorting and filtering still use it.
+file name on the card is never touched, and sorting uses it; filtering uses the name shown. A picture is looked up on the server by the file's name, not the name you gave.
 
 A file name in CamelCase is shown with spaces ("ManicMiner.nex" is "Manic Miner"); a picture called `ManicMiner.bmp` still matches.
 
