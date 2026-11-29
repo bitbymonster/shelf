@@ -23,6 +23,7 @@
 #define T_DIM 1
 #define T_HILITE 2
 #define T_BAR 3
+#define T_FAINT 4 /* darker than T_DIM: a hint standing where text will be typed */
 
 void video_init(void);
 void video_done(void); /* put back what video_init changed; call before handing over */

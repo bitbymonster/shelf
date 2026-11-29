@@ -339,8 +339,8 @@ static const uint8_t done_regs[] = {
 
 void video_init(void)
 {
-    static const uint8_t tm_ink[4] = {0xff, 0x92, 0xfc, 0x6e}; /* T_WHITE, T_DIM, T_HILITE, T_BAR */
-    uint8_t i, pal[64];
+    static const uint8_t tm_ink[5] = {0xff, 0x92, 0xfc, 0x6e, 0x6d}; /* T_WHITE, T_DIM, T_HILITE, T_BAR, T_FAINT */
+    uint8_t i, pal[80];
 
     for (i = 0; i < sizeof restore / 2; i++)
         saved[i] = ZXN_READ_REG_VAR(restore[i][0]);
@@ -355,9 +355,9 @@ void video_init(void)
     while (++i);
     ZXN_WRITE_REG(NR_PAL_CTRL, 0x30); /* tilemap, first palette */
     memset(pal, 0, sizeof pal);
-    for (i = 0; i < 4; i++)
+    for (i = 0; i < 5; i++)
         pal[i * 16 + 1] = tm_ink[i]; /* pixel value 1 of palette group i; 0 is transparent */
-    pal_set(0, pal, 64);
+    pal_set(0, pal, 80);
 
     build_tiles();
     regs(init_regs + 2, sizeof init_regs / 2 - 1);

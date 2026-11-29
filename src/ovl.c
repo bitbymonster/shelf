@@ -521,6 +521,8 @@ void ov_bars(void)
     strcat(buf, bars.filter);
     strcat(buf, "_");
     tm_text(14, 1, buf, T_WHITE, 33); /* (the logo, a sprite, is at the left of the first two lines) */
+    if (!bars.flen)
+        tm_text(20, 1, "(type to search)", T_FAINT, 16); /* over the cursor: the first letter typed replaces it */
     p = buf;
     if (bars.flen || grp_f) {
         p = ov_put_num(p, bars.view_count);
@@ -535,7 +537,7 @@ void ov_bars(void)
     else if (bars.busy)
         tm_text(64, 1, "importing art...", T_BAR, 16);
     tm_text(0, 2, BUILD_LABEL, T_DIM, 12); /* which build this is, under the logo */
-    tm_text(14, 2, "EXTEND favourite   EDIT detail  GRAPH tags   TRUE VID/INV VID sort", T_DIM, 66);
+    tm_text(14, 2, "EXTEND heart   CAPSLOCK lookup   GRAPH tags   EDIT   TRUE/INV sort", T_DIM, 66);
     /* the footer: where the selected game is, and how often it was played */
     if (bars.has) {
         tm_text(0, 3, bars.dir[0] ? bars.dir : ".", T_BAR, 44);
