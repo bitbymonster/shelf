@@ -1,5 +1,8 @@
 # Shelf: research notes (2026-11-24)
 
+> Written at the start of the project, before Shelf was built: background, not documentation. Some of it is out of date (it
+> says nothing has run on hardware; Shelf has). The README says what Shelf does now.
+
 Sources: the `sn-complete-26` distro (`src/asm/nexload/nexload.asm`, `docs/dotcommands/run.md`,
 `docs/nextzxos/NextZXOS_and_esxDOS_APIs.pdf`, `nextzxos/autoexec.1st`), the Next wiki NEX pages,
 and JNext's docs. "Verified" means seen in source or run in JNext; **nothing here has been run
