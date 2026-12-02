@@ -186,7 +186,7 @@ static void imp_band_done(void)
         g = (g * 224 + bay * 255) / 8160;
         b = (b * 96 + bay * 255) / 8160;
         v = ((r > 7 ? 7 : r) << 5) | ((g > 7 ? 7 : g) << 2) | (b > 3 ? 3 : b);
-        imp_out[tx] = v == 0xe3 ? 0xe7 : v; /* 0xE3 is Layer 2's transparent colour */
+        imp_out[tx] = v;
     }
     if (imp_pv) /* the dialog's preview: straight to the screen, one row */
         l2_blit_rows(PV_X, DLGY + PV_Y + brow, imp_ow, 1, imp_out);
@@ -267,7 +267,7 @@ static uint8_t imp_step_cols(void)
             gr = (gr * 224 + bay * 255) / 8160;
             b = (b * 96 + bay * 255) / 8160;
             v = ((r > 7 ? 7 : r) << 5) | ((gr > 7 ? 7 : gr) << 2) | (b > 3 ? 3 : b);
-            row[gi] = v == 0xe3 ? 0xe7 : v;
+            row[gi] = v;
         }
         if (imp_pv)
             l2_blit_cols(PV_X + imp_r, DLGY + PV_Y + ty, nc, 1, row);

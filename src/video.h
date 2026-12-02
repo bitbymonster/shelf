@@ -13,7 +13,7 @@
 /* Layer order USL: the tilemap (text) is over the sprites (header/footer bars) over Layer 2 (panels) */
 /* Layer 2 colours. The Layer 2 palette is the identity: index n is the colour RRRGGGBB = n, so a
  * "colour" and its palette index are the same byte, and thumbnails (also RRRGGGBB) and the interface
- * share the one 256-colour palette without reserving any entries. 0xE3 is the transparent colour. */
+ * share the one 256-colour palette without reserving any entries. Black (0) is the transparent colour, over a black background, so it makes no difference. */
 #define C_BG 0x25
 #define C_PANEL 0x49
 #define C_PANEL_SEL 0x6f

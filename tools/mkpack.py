@@ -55,7 +55,7 @@ def make_picture(path, band):
         im = im.crop(((w - bw) // 2, 0, (w - bw) // 2 + bw, h))
     im = im.resize((72, 36), Image.LANCZOS)
     q = im.quantize(palette=next_palette(), dither=Image.Dither.FLOYDSTEINBERG)
-    px = q.tobytes().replace(b'\xe3', b'\xe7')  # 0xE3 is Layer 2's transparent colour (Shelf does the same on its own pictures)
+    px = q.tobytes()
     rows = [px[y * 72:(y + 1) * 72] for y in range(36)]
     return b''.join(reversed(rows)), im  # BMP order: the bottom row first
 

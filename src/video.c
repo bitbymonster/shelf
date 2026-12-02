@@ -25,6 +25,8 @@
 #define NR_COPPER_DATA 0x60
 #define NR_COPPER_ADDR 0x61
 #define NR_COPPER_CTRL 0x62
+#define NR_L2_TRANSP 0x14
+#define NR_FALLBACK 0x4a
 #define NR_LINE_OFFSET 0x64
 #define NR_PAL_INDEX 0x40
 #define NR_PAL_VALUE8 0x41
@@ -52,7 +54,7 @@
 #define TM_DEFS_ADDR 0x7400
 #define TM_HDR_ADDR 0x5800 /* a second, 4-row map for the header and footer, in the ULA attribute area */
 
-static uint8_t saved[16];
+static uint8_t saved[16]; /* (restore's registers, in its order) */
 
 static void pal_set(uint8_t first, const uint8_t *rgb, uint8_t n)
 {
@@ -315,7 +317,7 @@ static void regs(const uint8_t *t, uint8_t n)
  * are left off. Read in this order; `saved` has the values. */
 static const uint8_t restore[][2] = {
     {NR_LINE_OFFSET, 0xff}, {NR_TM_TRANSP, 0xff}, {NR_DISPLAY1, 0x7f}, {NR_TM_CTRL, 0x7f}, {NR_TM_MAP, 0xff}, {NR_TM_DEFS, 0xff},
-    {NR_L2_CTRL, 0xff}, {NR_L2_BANK, 0xff}, {NR_LAYERS, 0xfc}, {NR_ULA_CTRL, 0xff}, {NR_CPU_SPEED, 0x03}};
+    {NR_L2_CTRL, 0xff}, {NR_L2_BANK, 0xff}, {NR_LAYERS, 0xfc}, {NR_ULA_CTRL, 0xff}, {NR_CPU_SPEED, 0x03}, {NR_L2_TRANSP, 0xff}, {NR_FALLBACK, 0xff}};
 
 static const uint8_t init_regs[] = {
     NR_CPU_SPEED, 3, /* 28 MHz */
@@ -364,6 +366,8 @@ void video_init(void)
     tm_clear();
     sprites_init();
     ZXN_WRITE_REG(NR_ULA_CTRL, saved[9] | 0x80); /* ULA off */
+    ZXN_WRITE_REG(NR_L2_TRANSP, 0); /* black is Layer 2's transparent colour (not magenta, 0xE3): it shows the fallback colour, also black */
+    ZXN_WRITE_REG(NR_FALLBACK, 0);
     ZXN_WRITE_REG(NR_DISPLAY1, 0x80); /* Layer 2 on */
 
     l2_rect(0, 0, SCR_W, 255, C_BG);
