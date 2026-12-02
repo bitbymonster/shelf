@@ -421,7 +421,7 @@ static void pic_gather(void)
 
 void ov_pic_pick(void)
 {
-    if (ec.pic[0] == 1 || !ec.pic[0]) {
+    if (!PIC_FILE(ec.pic[0])) {
         ec.label[0] = 0;
         return;
     }
@@ -475,7 +475,7 @@ static void sort_list(uint16_t nw) /* by key: shell sort */
  * (a zero stamp in the atlas, no .bmp, no picture chosen by hand: a published ident is rarely a picture of the game), or just `only`. */
 uint16_t ov_collect(uint8_t base, uint16_t count, uint16_t only)
 {
-    static char title[LFN_SHOW + 1];
+    char title[LFN_SHOW + 1];
     uint16_t i, art, stamp, nw = 0;
     uint8_t keep;
     const struct ent_head *e;

@@ -1278,6 +1278,13 @@ static uint16_t selected_entry(void)
  * top one; the scan pairs them and marks the stamp with ART_FLAG), or the loading screen inside the
  * NEX itself (Layer 2 256x192, ULA or LoRes; the screens are at fixed places in the file). */
 static uint8_t imp_active, imp_new, imp_nex, imp_sl2;
+/* The edit dialog keeps two pictures aside in page PG_STASH while it is open: the game's own as it was (BREAK puts it back, stamp
+ * and all) and the server's, once there is one (the Internet source shows it again without fetching it again). */
+#define PG_STASH 75
+#define STASH_NET ART_BYTES
+static uint8_t st_undo, st_net, st_back, st_moved; /* st_moved: the source or file was changed */
+static uint16_t st_stamp[2];
+static uint8_t edit_netpic(void);
 static uint16_t imp_e;
 uint8_t imp_fh = 0xff, imp_bpp, imp_topdown, imp_band, imp_ula, imp_pv, imp_ow, imp_oh, imp_cols;
 uint32_t imp_off; /* a ULA screen's place in the file: its rows are read one at a time */
@@ -1372,7 +1379,11 @@ static uint8_t imp_start(uint16_t e, uint8_t pv)
         BIT_CLR(imp_redo, e);
     ent_get(base_cur, e, &imp_ent);
     imp_nex = !imp_ent.stime && !imp_ent.sdate; /* no .bmp found by the scan: the game's own loading screen */
+    if (pv && edit_netpic()) /* the dialog shows the server's picture: nothing to preview */
+        return 0;
     cp = imp_ent.spare & SP_PIC ? cus_find(imp_ent.key) : 0; /* a picture chosen in the dialog */
+    if (cp && cp->pic[0] == PIC_NET)
+        cp = 0;
     if (cp && cp->pic[0] == 1) { /* ...the game's own loading screen, whatever else there is */
         imp_nex = 1;
         cp = 0;
@@ -1537,7 +1548,8 @@ uint8_t art_put(uint16_t e)
     imp_new = imp_ent.art == NONE16; /* a loading screen's record is replaced in place */
     n = imp_new ? art_count : imp_ent.art;
     if (art_fh != 0xff && n < ART_MAX) {
-        imp_ent.stime = imp_ent.sdate = 0xffff; /* the stamp that says "from the server": it stays until a .bmp turns up */
+        imp_ent.stime = st_back ? st_stamp[0] : 0xffff; /* the stamp that says "from the server": it stays until a .bmp turns up */
+        imp_ent.sdate = st_back ? st_stamp[1] : 0xffff;
         imp_e = e;
         imp_pv = 0;
         imp_rec = n;
@@ -1576,7 +1588,7 @@ static uint16_t imp_pick(uint16_t first_pos)
         if (art == NONE16)
             return e;
         sp = art_stamp(art);
-        if ((sp[0] != stime || sp[1] != sdate) && !(sp[0] == 0xffff && !stime && !sdate)) /* (0xffff: from the server) */
+        if ((sp[0] != stime || sp[1] != sdate) && !(sp[0] == 0xffff && ((!stime && !sdate) || (sp[1] == 0xffff && (p->spare & SP_PIC))))) /* (0xffff: from the server) */
             return e;
     }
     return NONE16;
@@ -2168,7 +2180,7 @@ static void launch_selected(void)
  * changes (saved to shelf.cus), BREAK puts everything back. The box is drawn over the grid's rows, which
  * come back from draw_all when it closes. */
 static uint16_t edit_dir;
-static uint8_t edit_on, edit_made, edit_full;
+static uint8_t edit_on, edit_made;
 uint8_t pic_dir, pic_none, pic_ready, pic_n, pic_sel;
 uint8_t edit_field, edit_pos, edit_art, edit_cropped, dlg_y;
 static uint16_t edit_e; /* the entry being edited */
@@ -2235,10 +2247,9 @@ static void edit_sync(void)
         *c = ec;
     e = ent_ptr(base_cur, edit_e);
     e->spare = (e->spare & SP_FAV) | cus_flags(&ec);
-    if (edit_full || (dlg_dirty & 1))
+    if (dlg_dirty & 1)
         draw_bars(); /* (the footer shows the name) */
-    ovl_draw(edit_full);
-    edit_full = 0;
+    ovl_draw(0);
 }
 
 /* The picture on the dialog's tile comes from the picture file; it is read again when it has been imported. */
@@ -2266,6 +2277,39 @@ static void edit_pump(void)
         far_map(PG_OVL);
         dlg_rect();
     }
+}
+
+static void stash(uint16_t off, uint8_t save)
+{
+    far_map(PG_STASH);
+    if (save)
+        memcpy(FAR_WIN + off, ART_THUMB, ART_BYTES);
+    else
+        memcpy(ART_THUMB, FAR_WIN + off, ART_BYTES);
+}
+
+/* The dialog's picture is the server's: chosen, or (automatic, with no .bmp) there is one to show */
+static uint8_t edit_netpic(void)
+{
+    struct entry *e;
+    if (ec.pic[0] == PIC_NET)
+        return 1;
+    if (ec.pic[0] || !st_net)
+        return 0;
+    e = ent_ptr(base_cur, edit_e);
+    return !e->stime && !e->sdate;
+}
+
+/* BREAK: the game's picture as the dialog found it, in the atlas again (art_put, with the stamp it had) */
+static void art_undo(void)
+{
+    if (imp_active)
+        imp_abort();
+    BIT_CLR(imp_redo, edit_e);
+    stash(0, 0);
+    st_back = 1;
+    art_put(edit_e);
+    st_back = 0;
 }
 
 static void edit_begin(void)
@@ -2298,6 +2342,17 @@ static void edit_begin(void)
     tgt_show = 0;              /* no selection frame over it */
     edit_on = 1;
     edit_load();
+    st_undo = st_net = st_moved = 0;
+    if (edit_art) {
+        uint16_t *sp = art_stamp(ent_ptr(base_cur, edit_e)->art);
+        memcpy(st_stamp, sp, 4);
+        stash(0, 1);
+        st_undo = 1;
+        if (st_stamp[0] == 0xffff && st_stamp[1] == 0xffff) {
+            stash(STASH_NET, 1);
+            st_net = 1;
+        }
+    }
     ovl_draw(1);
 }
 
@@ -2311,7 +2366,10 @@ static void edit_end(uint8_t keep)
             cus_n--;
             cus_hash_build();
         }
-        if (redo) {
+        if (st_undo) {
+            if (redo || st_moved)
+                art_undo();
+        } else if (redo) {
             BIT_SET(imp_redo, edit_e);
             imp_idle = 0;
         }
@@ -2330,19 +2388,43 @@ static void edit_end(uint8_t keep)
     draw_all(); /* the grid again, and the frame */
 }
 
+/* The Internet source: this game's picture from the server (net_get, below), kept to show again; if there is none, back to
+ * automatic. */
+static uint16_t net_get(uint16_t only);
+static void edit_fetch(void)
+{
+    if (net_get(edit_e)) {
+        BIT_CLR(art_done, edit_e);
+        edit_load();
+        stash(STASH_NET, 1);
+        st_net = 1;
+    } else {
+        ec.pic[0] = 0;
+    }
+}
+
 /* The result of dlg_key or dlg_char */
 static void edit_done(uint8_t r)
 {
     if (r >= 2 && r != 4)
         edit_end(r == 2);
     else if (r) {
-        if (r == 4) { /* another picture: the preview starts again too */
+        if (r == 4) { /* another source or file: the preview starts again too */
             pic_pick();
-            edit_cropped = 1;
+            edit_cropped = st_moved = 1;
             if (imp_active && imp_pv)
                 imp_abort();
             pv_state = pv_rect = 0;
-            edit_full = 1; /* the preview's place is cleared */
+            dlg_dirty |= 128; /* the preview's place is cleared */
+            if (ec.pic[0] == PIC_NET && !st_net)
+                edit_fetch();
+        }
+        if (edit_netpic()) {
+            if (r == 4) {
+                stash(STASH_NET, 0);
+                art_put(edit_e); /* (BREAK puts the old one back) */
+            }
+            edit_cropped = 0; /* (a picture that is already the right size has no window) */
         }
         if (edit_cropped) { /* a new window or file: import again */
             BIT_SET(imp_redo, edit_e);
@@ -2356,7 +2438,7 @@ static void edit_done(uint8_t r)
 
 /* CAPS LOCK: fetch the pictures of the games that have none from the server (ovl3.c); `only` is one game, or NONE16. What
  * comes goes straight into the atlas (art_put), as a game's own loading screen does: no .bmp is kept. */
-static void net_get(uint16_t only)
+static uint16_t net_get(uint16_t only)
 {
     uint16_t n;
     if (imp_active)
@@ -2365,20 +2447,14 @@ static void net_get(uint16_t only)
     far_map(PG_OVL2);
     n = ov_collect(base_cur, cur_count, only);
     far_map(PG_NET);
-    ov_net(base_cur, n, home);
+    n = ov_net(base_cur, n, home);
     imp_idle = 0;
     draw_bars();
+    return n;
 }
 
 static void edit_keys(uint16_t k)
 {
-    if (k & K_CAPS_LOCK) { /* this game's picture from the server: keep the changes, close, fetch */
-        uint16_t e = edit_e;
-        ec.pic[0] = 0; /* (a source chosen by hand would be put back in front of it) */
-        edit_end(1);
-        net_get(e);
-        return;
-    }
     if (k & 15)
         snd_p = FX_MOVE;
     far_map(PG_OVL);

@@ -28,6 +28,9 @@
 #define SP_GROUP(sp) (((sp) >> 5) & 15)
 #define SP_WIN 0x4000u /* the game has a window set (crop, x or zoom): the importer looks it up */
 #define SP_FAV 0x8000u
+/* ec.pic[0], the picture's source: 0 automatic, 1 the loading screen, PIC_NET the internet, else a file (2: none chosen yet, else its path) */
+#define PIC_NET 3
+#define PIC_FILE(c) ((c) == 2 || (c) > 3)
 #define GROUPS 12   /* the groups a library can have */
 #define GNAME 13    /* a group's name: 12 characters and the end */
 

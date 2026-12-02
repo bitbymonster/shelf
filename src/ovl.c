@@ -98,13 +98,15 @@ void dlg_draw(uint8_t full)
     if (d & 4) { /* source: automatic, the loading screen, or a file (LEFT/RIGHT) */
         dtext(DLG_COL + 2, 12, "Source", f == 2 ? T_HILITE : T_DIM);
         l2_box(DLG_X + 45, DLG_TOP(94), 126, 11, f == 2 ? 0xff : 0x92, 0);
-        dpad(DLG_COL + 12, 12, ec.pic[0] > 1 ? "file" : ec.pic[0] ? "loading screen" : "automatic (file, internet, NEX)", T_WHITE, 31);
+        dpad(DLG_COL + 12, 12, PIC_FILE(ec.pic[0]) ? "File" : ec.pic[0] == PIC_NET ? "Internet lookup" : ec.pic[0] ? "Loading screen" : "Automatic", T_WHITE, 31);
     }
+    if (d & 128) /* the preview of the whole picture goes (a new source: it is drawn again, or there is none) */
+        dbox(PV_X - 1, PV_Y - 1, PV_W + 2, PV_H + 2, 0x92);
     if (d & 64) { /* which file, when the source is one */
-        dtext(DLG_COL + 2, 14, ec.pic[0] > 1 ? "File" : "    ", f == 5 ? T_HILITE : T_DIM);
-        if (ec.pic[0] > 1) {
+        dtext(DLG_COL + 2, 14, PIC_FILE(ec.pic[0]) ? "File" : "    ", f == 5 ? T_HILITE : T_DIM);
+        if (PIC_FILE(ec.pic[0])) {
             l2_box(DLG_X + 45, DLG_TOP(110), 126, 11, f == 5 ? 0xff : 0x92, 0);
-            dpad(DLG_COL + 12, 14, ec.pic[0] > 2 ? ec.label : pic_none ? "(no .bmp found)" : "(LEFT/RIGHT to choose)", ec.pic[0] > 2 ? T_WHITE : T_DIM, 31);
+            dpad(DLG_COL + 12, 14, ec.pic[0] > 3 ? ec.label : pic_none ? "(no .bmp found)" : "(LEFT/RIGHT to choose)", ec.pic[0] > 3 ? T_WHITE : T_DIM, 31);
         } else {
             l2_box(DLG_X + 45, DLG_TOP(110), 126, 11, C_BG, C_BG);
             dpad(DLG_COL + 12, 14, "", T_DIM, 31);
@@ -128,7 +130,7 @@ void dlg_draw(uint8_t full)
             dpad(DLG_COL + 12, 18, ec.group ? gnames + (ec.group - 1) * GNAME : "(none)", ec.group ? T_WHITE : T_DIM, 31);
     }
     if (d & 32) /* the hint line: what the keys do here */
-        dpad(DLG_COL + 2, 20, f == 1 ? "LEFT/RIGHT CAPS+UP/DOWN move  K/J zoom" : f == 2 ? "LEFT/RIGHT source   CAPS LOCK internet" : f == 5 ? "LEFT/RIGHT choose a .bmp file" : "UP/DOWN field   ENTER keep   BREAK undo", T_BAR, 39);
+        dpad(DLG_COL + 2, 20, f == 1 ? "LEFT/RIGHT CAPS+UP/DOWN move  K/J zoom" : f == 2 ? "LEFT/RIGHT choose where the picture is from" : f == 5 ? "LEFT/RIGHT choose a .bmp file" : "UP/DOWN field   ENTER keep   BREAK undo", T_BAR, 39);
     dlg_dirty = 0;
 }
 
@@ -331,14 +333,16 @@ static void win_move(uint8_t what, int8_t d)
     }
 }
 
-/* LEFT/RIGHT on the source: automatic, the loading screen, a file (ec.pic[0] 0, 1, 2: see pic_pick in main.c, which chooses the file) */
+/* LEFT/RIGHT on the source: automatic, loading screen, internet lookup, file (ec.pic[0] 0, 1, PIC_NET, 2: see pic_pick in main.c,
+ * which chooses the file); d is 1 for the next, 3 for the one before */
 static void src_step(uint8_t d)
 {
-    uint8_t c = ec.pic[0] > 1 ? 2 : ec.pic[0];
-    c = (c + d) % 3;
-    if (c < 2)
-        ec.pic[0] = c, ec.pic[1] = ec.label[0] = 0;
-    else if (ec.pic[0] < 2)
+    static const uint8_t pick[4] = {0, 1, PIC_NET, 2};
+    uint8_t c = ec.pic[0], i = c == PIC_NET ? 2 : c == 1 ? 1 : c ? 3 : 0;
+    i = (i + d) & 3;
+    if (i < 3)
+        ec.pic[0] = pick[i], ec.pic[1] = ec.label[0] = 0;
+    else if (!PIC_FILE(c))
         ec.pic[0] = 2;
     pic_dir = 2;
 }
@@ -368,7 +372,7 @@ uint8_t dlg_key(uint16_t k)
             i++;
         do
             i = (i + (k & K_UP ? 5 : 1)) % 6;
-        while (ford[i] == 5 && ec.pic[0] < 2);
+        while (ford[i] == 5 && !PIC_FILE(ec.pic[0]));
         f = ford[i];
     }
     if (f != o) { /* the focus moves: the field it leaves and the one it reaches are drawn again, and the hint. (A table, not
@@ -392,7 +396,7 @@ uint8_t dlg_key(uint16_t k)
         else if (f == 1)
             win_move(0, 1);
         else if (f == 2)
-            src_step(1);
+            src_step(1); /* (the menu: automatic, loading screen, internet lookup, file) */
         else if (f == 5)
             pic_dir = 1;
         else if (f == 3)
@@ -406,7 +410,7 @@ uint8_t dlg_key(uint16_t k)
         else if (f == 1)
             win_move(0, -1);
         else if (f == 2)
-            src_step(2);
+            src_step(3);
         else if (f == 5)
             pic_dir = 255;
         else if (f == 3)

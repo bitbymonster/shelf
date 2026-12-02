@@ -4,48 +4,57 @@ A game library for the ZX Spectrum Next
 
 Shelf looks through your SD card for NEX games and lays them out
 as a grid of little pictures, like a shelf full of boxes. Pick
-one and off it goes. You can search, sort, tag and rename your
-games, and give them better pictures if you like.
-
-It doesn't replace NextZXOS. It's just a NEX you run, and it
-keeps its own bits and pieces in a folder next to itself.
-
-It only shows .NEX games.
+one and off it goes. It doesn't replace NextZXOS: it's just a
+NEX you run, and it only shows .NEX games.
 
 
-GETTING STARTED
----------------
+QUICK START
+-----------
 
-1. Drop SHELF.NEX in the top folder of your games. It looks in
-   everything below that too (up to four folders deep), so you
-   can keep your usual mess. Up to 1024 games in up to 1024
-   folders.
-2. Run SHELF.NEX from the browser.
-3. The first time, it has to read all your folders, which can
-   take a little while. After that it starts straight away with
-   what it remembered, and checks the card again in the
-   background every time. Added or removed some games? Nothing
-   to do: they'll turn up (or vanish) as it goes.
+1. Drop SHELF.NEX in the top folder of your games (it looks in
+   the folders below that too) and run it from the browser.
+2. Cursors or joystick to pick a game, ENTER or fire to start
+   it.
+3. Just start typing to search: "mnr" finds "Manic Miner".
+4. CAPS LOCK fetches pictures from the internet for the games
+   that don't have one (you need the WiFi set up first).
+5. BREAK clears the search; press it again to quit.
 
-Shelf makes a folder called SHELF.D next to itself and keeps its
-files in there:
-
-  SHELF.IDX  what it found on your card
-  SHELF.DAT  what you played last, and how often
-  SHELF.CUS  your changes (names, colours, tags...)
-  SHELF.ART  the pictures
-  SHELF.NET  a list from the picture server
-
-You can delete any of them and Shelf will just make them again.
-It never touches your games' own files.
-
-The little red light at the top left of the screen comes on
-while Shelf is writing to the card, so best not to pull it out
-then.
+The first time, Shelf has to read all your folders, which can
+take a little while. After that it starts straight away and
+checks the card again in the background. Added or removed some
+games? Nothing to do, they'll turn up (or vanish) as it goes.
 
 
-KEYS
-----
+I'M A GAME DEVELOPER. HOW DO I MAKE MY TITLES
+SHOW UP AUTOMATICALLY?
+---------------------------------------------
+
+The name: Shelf shows your NEX's file name, with CamelCase split
+into words. ManicMiner.nex appears as "Manic Miner". If the name
+already has spaces in it, it's shown as it is.
+
+The picture: any one of these will do.
+
+ 1. Put a loading screen in the NEX (256x192 Layer 2, ULA or
+    LoRes). Shelf reads it straight from the file.
+ 2. Put a .BMP next to the NEX with the same name:
+    ManicMiner.bmp beside ManicMiner.nex. It beats the loading
+    screen. 8, 24 or 32 bit, not compressed, up to 2048 pixels
+    square. (A .SL2 screenshot from the NMI menu works too.)
+ 3. Get it added to the internet lookup: open an issue at
+    https://github.com/bitbymonster/shelf-art (use the "Add a
+    picture" form) and attach a picture. The lookup goes by the
+    NEX file name, ignoring capitals, spaces and punctuation, so
+    ManicMiner, manic_miner and "Manic Miner" are all the same.
+
+Shelf shows pictures at 72 x 36 pixels (twice as wide as tall),
+so a title card or a recognisable scene works best. A
+publisher's logo makes a poor picture.
+
+
+THE KEYS
+--------
 
   Cursors         move around the grid
   Joystick        directions move, fire starts the game
@@ -77,13 +86,33 @@ KEYS
 
 The game you've picked has a pulsing frame round it. Shelf
 remembers which tag you were looking at and how you'd sorted
-things when you start a game, so it's the same next time.
-
-Names like ManicMiner.nex are shown with spaces:
-"Manic Miner".
+things, so it's the same next time.
 
 
-CHANGING A GAME (EDIT)
+THE DETAILS
+===========
+
+Where Shelf keeps its things
+----------------------------
+
+Shelf makes a folder called SHELF.D next to itself and keeps its
+files in there:
+
+  SHELF.IDX  what it found on your card
+  SHELF.DAT  what you played last, and how often
+  SHELF.CUS  your changes (names, colours, tags...)
+  SHELF.ART  the pictures
+  SHELF.NET  a list from the picture server
+
+You can delete any of them and Shelf will just make them again.
+It never touches your games' own files.
+
+The little red light at the top left of the screen comes on
+while Shelf is writing to the card, so best not to pull it out
+then. Up to 1024 games in up to 1024 folders, four folders deep.
+
+
+Changing a game (EDIT)
 ----------------------
 
 Press EDIT on a game. UP and DOWN move down the list of things
@@ -97,16 +126,17 @@ you can change; LEFT and RIGHT change the one you're on.
            be used outlined. LEFT/RIGHT slide it across, CAPS
            SHIFT + UP/DOWN slide it up and down, K zooms in
            and J zooms out.
-  Source   Where the picture comes from. LEFT/RIGHT choose:
-             automatic       a .BMP if there is one, else a
-                             picture from the internet, else
-                             the game's own loading screen
-             loading screen  the game's own loading screen,
-                             whatever else is around
-             file            a picture file you choose
-           Press CAPS LOCK here to fetch this game's picture
-           from the internet.
-  File     Only there when Source is "file" (UP/DOWN to get
+  Source   Where the picture comes from. LEFT/RIGHT go round:
+             Automatic        a .BMP if there is one, else a
+                              picture from the internet (if
+                              Shelf has one), else the game's
+                              own loading screen
+             Loading screen   the game's own loading screen,
+                              whatever else is around
+             Internet lookup  this game's picture from the
+                              server (see below)
+             File             a picture file you choose
+  File     Only there when Source is "File" (UP/DOWN to get
            to it). LEFT/RIGHT flick through the .BMP files
            nearby.
   Colour   The colour of the game's tile (there are eight).
@@ -116,11 +146,17 @@ you can change; LEFT and RIGHT change the one you're on.
            it disappears.
 
 ENTER or EDIT keeps what you've done. BREAK puts everything back
-how it was.
+how it was, the picture included.
+
+Choosing "Internet lookup" fetches the picture right there in
+the edit box (it takes a few seconds). Shelf holds on to it
+while the box is open, so you can flip to another source and
+back without fetching it again. If the server has nothing for
+the game, the source goes back to Automatic.
 
 
-PICTURES
---------
+Where pictures come from
+------------------------
 
 Each game gets the first of these that it can find:
 
@@ -149,13 +185,13 @@ Shelf shows pictures at 72 x 36 pixels, so big ones get cropped
 and shrunk. In EDIT you choose which bit it keeps.
 
 
-PICTURES FROM THE INTERNET
+Pictures from the internet
 --------------------------
 
 Press CAPS LOCK in the list and Shelf goes off and fetches
 pictures for every game that only has a coloured tile or its own
-loading screen. In EDIT, CAPS LOCK fetches just the game you're
-editing (your changes are kept and the edit screen closes).
+loading screen. (To fetch just one game's, use EDIT and pick
+"Internet lookup".)
 
 You'll need the WiFi module set up and joined to a network. Do
 that first with NextZXOS (the .WIFI program or its menu). The
@@ -179,7 +215,7 @@ https://github.com/bitbymonster/shelf-art . Title cards and
 screenshots are just what we're after.
 
 
-IF SOMETHING GOES WRONG
+If something goes wrong
 -----------------------
 
 - "No WiFi module answers": there's no module, or it isn't
@@ -193,10 +229,11 @@ IF SOMETHING GOES WRONG
   Shelf again, it'll start fresh.
 
 
-THE SMALL PRINT
+The small print
 ---------------
 
 Shelf was written for the ZX Spectrum Next, and it's free to
-use and share under the MIT licence. The pictures on the list
-are screenshots of games; if one of yours is there and you'd
-like it taken down, just open an issue at the address above.
+use and share under the MIT licence (see LICENSE). The pictures
+on the list are screenshots of games; if one of yours is there
+and you'd like it taken down, just open an issue at the address
+above.

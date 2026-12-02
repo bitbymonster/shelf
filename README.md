@@ -31,7 +31,7 @@ Pillow: `pip install pillow`). `make NET_HOST=... NET_PORT=... NET_DIR=...` buil
 | BREAK | clear the filter; with none, save what is remembered and leave (a soft reset of the Next). The folders are read again, in the background, every time Shelf starts |
 | joystick | directions move, fire launches |
 | GRAPH | show the next tag: all games, each tag that has games in it, then "none" (the games with no tag, shown once any game is tagged), then all again |
-| CAPS LOCK | get pictures online (below) for the games that have none, or only their loading screen; in the edit screen, for that game |
+| CAPS LOCK | get pictures online (below) for the games that have none, or only their loading screen (in the edit screen, use the *Internet lookup* source instead) |
 | EXTEND | toggle the selected game as a favourite: favourites are pinned to the top (red heart badge), then the sort order applies |
 | TRUE VIDEO | next sort order: name, last played, most played, folder, recently added (by the file's date) |
 | INV VIDEO | reverse the sort order |
@@ -49,10 +49,14 @@ The selected tile has a sliding, pulsing frame made of sprites. GRAPH shows the 
   UP/DOWN move it up and down (plain UP/DOWN still change field), K makes it smaller (zoom in, up to 6 steps) and J bigger (the
   biggest a 2:1 window can be). The thumbnail on the left is imported again and changes a moment later; the line at the bottom
   of the dialog says which keys do what. A picture of another shape is squeezed into the 4:3 box; the outline is still right.
-- **Source**: where the picture comes from. LEFT/RIGHT choose between *automatic* (a `.bmp`, else the server's, else the loading
-  screen: see below), *loading screen* (the game's own, whatever else there is) and *file*. CAPS LOCK here fetches this game's
-  picture from the server. Choosing a source imports it at once and the preview shows it; going back to automatic gives the
-  `.bmp` or the loading screen again (CAPS LOCK fetches the server's once more).
+- **Source**: where the picture comes from; LEFT/RIGHT go round a menu: *Automatic* (a `.bmp`, else the server's if there is one, else the
+  loading screen: see below), *Loading screen* (the game's own, whatever else there is), *Internet lookup* and *File*. Choosing a source
+  imports it at once and the preview shows it (there is none for the server's, a picture already 72x36). *Internet lookup* fetches this
+  game's picture from the server there and then; the picture is kept aside (page 75, with the game's own as it was) while the dialog is
+  open, so going to another source and back does not fetch it again, and *Automatic* shows it too when the game has no `.bmp`. If the server
+  has nothing, the source goes back to automatic. Neither changes the atlas for good until the dialog is kept: BREAK puts the game's
+  picture back (the atlas record and its stamp) as well as the other fields. A game whose source is *Internet lookup* keeps the server's
+  picture (stamp 0xffff/0xffff) and is not imported again.
 - **File** (only when the source is *file*; UP/DOWN reach it): LEFT/RIGHT go through the .bmp files nearby (the game's folder, its
   `art` folder, the top `art` folder, the top folder; up to 100). Useful for a screenshot that is not named like the game.
 - **Colour**: LEFT/RIGHT choose the tile's panel colour (eight).
@@ -80,7 +84,7 @@ with (`test/big.jds`).
 
 Shelf keeps its own files (`shelf.idx` scan cache, `shelf.dat` history, `shelf.cus` your edits, `shelf.art` pictures, `shelf.net` a copy of the picture server's index) in a `shelf.d` folder next to `shelf.nex`; files from older versions are moved in on first run. Its pictures are in `shelf.art`: 72x36 per game, up to 1024.
 
-A game's picture is the first of these that exists (the server's, fetched with CAPS LOCK, comes between 2 and 3: a loading screen is
+A game's picture is the first of these that exists (the server's, fetched with CAPS LOCK or the *Internet lookup* source, comes between 2 and 3: a loading screen is
 often a publisher's ident, so it is only used when the server has nothing):
 
 1. **A `.bmp` beside the game.** Put `Game Name.bmp` next to `Game Name.nex` (same long name). Shelf imports
@@ -109,7 +113,7 @@ past a title screen, `--frames` chooses the moments, `--sheet sheet.png` writes 
 ## Network art
 
 CAPS LOCK fetches pictures from a server for the games that have no `.bmp`: the ones that show a coloured tile, and the ones that
-only have their loading screen (which the server's picture replaces; one chosen in the edit screen is left alone), or, in the edit screen, for the game being edited (the changes are kept and the screen closes). It needs the
+only have their loading screen (which the server's picture replaces; one chosen in the edit screen is left alone), or, in the edit screen, for the game being edited (the *Internet lookup* source, which does it without closing the dialog). It needs the
 WiFi module joined to a network (NextZXOS's `.WIFI`). The footer shows the progress; BREAK stops after the picture it is on, and
 the screen is frozen while one arrives (0.2-3 seconds each). Each picture goes straight into the cache
 (`shelf.d/shelf.art`), like a game's own loading screen: no `.bmp` is kept, so nothing is stored twice. A `.bmp` you add later

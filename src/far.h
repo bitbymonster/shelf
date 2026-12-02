@@ -28,6 +28,7 @@
  *   58      the .bmp files the dialog offers: 100 records of 80 bytes (46 path, 28 shown name)
  *   59-73   customisations (shelf.cus): up to 1024 records of 111 bytes, 73 to a page
  *   74      their hash table (2048 slots)
+ *   75      the edit dialog's two pictures kept aside while it is open: the game's own as it was, and the server's (main.c, st_undo)
  *   55      the network pass's receive buffer (src/ovl3.c; mapped at $2000, with zxnet's text buffers above it)
  *   79      its list of games that want a picture (mapped at $0000)
  *   80      (bank 40) tile patterns, loaded from the NEX file, copied to bank 5 at start-up; 81 the importer (src/ovl2.c)
