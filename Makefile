@@ -1,5 +1,5 @@
-# Shelf build. Needs z88dk (2.4 as used by rockfall).
-Z88DK ?= $(HOME)/Developer/specnext/z88dk-2.4
+# Shelf build. Needs z88dk (the build in ~/Developer/specnext/z88dk).
+Z88DK ?= $(HOME)/Developer/specnext/z88dk
 export ZCCCFG := $(Z88DK)/lib/config
 export PATH := $(Z88DK)/bin:$(PATH)
 

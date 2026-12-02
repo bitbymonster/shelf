@@ -18,7 +18,7 @@ make run            # JNext with test/games served as the SD card
 make test           # screen tests (test/ui_tests.py): JNext runs the NEX headless, keys are scripted, screenshots are checked
 ```
 
-Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk-2.4`) and, for `make run`, JNext. The tools in `tools/` are Python 3 (some need
+Needs z88dk (`Z88DK=` path, default `~/Developer/specnext/z88dk`) and, for `make run`, JNext. The tools in `tools/` are Python 3 (some need
 Pillow: `pip install pillow`). `make NET_HOST=... NET_PORT=... NET_DIR=...` builds one that fetches pictures from another server (Network art, below).
 
 ## Keys

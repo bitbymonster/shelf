@@ -2,7 +2,7 @@
 # tools/arttest/build.sh OUT.nex HOST PORT [N [DIR [IP]]]: the art download experiment (N pictures, 24 by default; DIR the folder
 # on the server, "/" by default, "/shelf-test/" say)
 here=$(cd "$(dirname "$0")" && pwd)
-z88dk=${Z88DK:-$here/../../../z88dk-2.4}
+z88dk=${Z88DK:-$here/../../../z88dk}
 out=$1
 tmp=$(mktemp -d)
 cat > "$tmp/at_config.h" <<EOT
