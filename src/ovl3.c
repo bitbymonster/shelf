@@ -228,6 +228,9 @@ uint16_t ov_net(uint8_t base, uint16_t listed, const char *home)
             }
             for (r = 0; r < 36; r++) /* the pack's rows are bottom up; the atlas's are top down */
                 memcpy(ART_THUMB + r * 72, body + (35 - r) * 72, 72);
+            for (body = ART_THUMB; body < ART_THUMB + PIC; body++) /* 0xE3 is Layer 2's transparent colour: use its neighbour */
+                if (*body == 0xe3)
+                    *body = 0xe7;
             ent = LIST[i].ent; /* (the list is at MMU0: read it before the ROM goes back) */
             ZXN_WRITE_MMU0(ROM);
             ZXN_WRITE_MMU1(ROM);
