@@ -4,7 +4,7 @@ A game library front-end for the ZX Spectrum Next. It scans a directory for laun
 shows them as a thumbnail grid you can filter, sort and tag, and hands over to the one you
 pick. It does not replace NextZXOS. It is just a NEX that runs and keeps its data alongside.
 
-Status: version 0.1, working and used on a real Next. For people using it there is a short guide, [docs/SHELF.TXT](docs/SHELF.TXT), which
+Status: version 0.2, working and used on a real Next. For people using it there is a short guide, [docs/SHELF.TXT](docs/SHELF.TXT), which
 `make dist` bundles with the NEX. [docs/RESEARCH.md](docs/RESEARCH.md) is the research from the start of the project (how a NEX hands over to
 another, memory layout...): useful background, but written before Shelf existed and not kept up to date. This README says what Shelf does now.
 
