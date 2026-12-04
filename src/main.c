@@ -1280,7 +1280,7 @@ static uint16_t selected_entry(void)
 static uint8_t imp_active, imp_new, imp_nex, imp_sl2;
 /* The edit dialog keeps two pictures aside in page PG_STASH while it is open: the game's own as it was (BREAK puts it back, stamp
  * and all) and the server's, once there is one (the Internet source shows it again without fetching it again). */
-#define PG_STASH 75
+#define PG_STASH 56
 #define STASH_NET ART_BYTES
 static uint8_t st_undo, st_net, st_back, st_moved; /* st_moved: the source or file was changed */
 static uint16_t st_stamp[2];

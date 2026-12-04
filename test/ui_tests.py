@@ -158,7 +158,7 @@ class EditDialogFileRow(unittest.TestCase):
     def setUpClass(cls):
         s = Session().key("ext:edit").key("ext:down", 2)  # Source
         s.key("ext:right").shot("loading_screen")  # automatic -> loading screen
-        s.key("ext:right").shot("file")  # -> file: the File row appears
+        s.key("ext:left", 2).shot("file")  # back past automatic -> file: the File row appears
         s.key("ext:down").shot("file_row")
         s.key("ext:down").shot("colour_after_file")
         cls.shots = s.run()
