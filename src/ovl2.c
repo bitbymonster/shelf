@@ -486,7 +486,7 @@ uint16_t ov_collect(uint8_t base, uint16_t count, uint16_t only)
         ZXN_WRITE_MMU1(base + (i >> 7));
         e = (const struct ent_head *)(0x2000 + ((i & 127) << 6));
         art = e->art;
-        keep = only != 0xffffu || (art == 0xffffu ? (imp_bad[i >> 3] & (1 << (i & 7))) != 0 : !e->stime && !e->sdate && !(e->spare & SP_PIC));
+        keep = only != 0xffffu || (art == 0xffffu ? (imp_bad[i >> 3] & (1 << (i & 7))) != 0 : !e->stime && !e->sdate && !(e->spare & (SP_PIC | SP_NOPIC)));
         if (!keep)
             continue;
         strcpy(title, e->title);
@@ -505,4 +505,49 @@ uint16_t ov_collect(uint8_t base, uint16_t count, uint16_t only)
     ZXN_WRITE_MMU0(ROM);
     ZXN_WRITE_MMU1(ROM);
     return nw;
+}
+
+/* ---- the sprites, set up once (video_init) ---- */
+#define LOGO ((const uint8_t *)0x2000)
+void ov_sprites_init(void)
+{
+    uint8_t *pat = (uint8_t *)0x4000; /* scratch: the thumbnail buffer is not in use yet */
+    uint8_t i, x, y;
+    sprites_off();
+    memset(pat, 1, 256);
+    pattern_upload(PAT_SOLID, pat);
+    for (y = 0; y < 16; y++)
+        for (x = 0; x < 16; x++)
+            pat[y * 16 + x] = y < 3 ? 2 : SPR_TRANSP;
+    pattern_upload(PAT_HBAR, pat);
+    for (y = 0; y < 16; y++)
+        for (x = 0; x < 16; x++)
+            pat[y * 16 + x] = x < 3 ? 2 : SPR_TRANSP;
+    pattern_upload(PAT_VBAR, pat);
+    memset(pat, 3, 256);
+    pattern_upload(PAT_BLACK, pat);
+    memset(pat, SPR_TRANSP, 256);
+    pat[0] = pat[1] = pat[16] = pat[17] = 255;
+    pattern_upload(PAT_LED, pat);
+    ZXN_WRITE_REG(0x43, 0x20); /* sprites, first palette */
+    ZXN_WRITE_REG(0x40, 1);
+    ZXN_WRITE_REG(0x41, 0x00);         /* 1: the bar colour: black */
+    ZXN_WRITE_REG(0x41, 0xfc);         /* 2: the frame colour, which video_frame_colour() pulses */
+    ZXN_WRITE_REG(0x41, 0x00);         /* 3: black */
+    ZXN_WRITE_MMU1(80); /* the logo: patterns and colours come from the tile bank (page 80) */
+    ZXN_WRITE_REG(0x40, 255);
+    ZXN_WRITE_REG(0x41, 0xe0); /* the light: red */
+    ZXN_WRITE_REG(0x40, 4);
+    for (i = 0; i < LOGO[LOGO_OFF]; i++)
+        ZXN_WRITE_REG(0x41, LOGO[LOGO_OFF + 1 + i]);
+    for (i = 0; i < 3; i++) {
+        pattern_upload(PAT_LOGO + i, LOGO + LOGO_OFF + 32 + i * 256);
+        sprite(SPR_LOGO + i, i * 16, SCR_TOP, 0, PAT_LOGO + i, 0);
+        sprite(SPR_BARS + i, i * 128, SCR_TOP, 0, PAT_SOLID, 0x18);                  /* header: 3 x 128 px (8x wide), 16 high... */
+        sprite(SPR_BARS + 3 + i, i * 128, SCR_TOP + HEADER_H - 16, 0, PAT_SOLID, 0x18); /* ...and again to reach 24 */
+        sprite(SPR_BARS + 6 + i, i * 128, SCR_TOP + FOOTER_Y, 0, PAT_SOLID, 0x18);   /* footer */
+        sprite(SPR_MARGINS + i, i * 128, 0, 0, PAT_BLACK, 0x18);                     /* above the header */
+        sprite(SPR_MARGINS + 3 + i, i * 128, SCR_TOP + SCR_H, 0, PAT_BLACK, 0x18);   /* below the footer */
+    }
+    ZXN_WRITE_MMU1(0xff);
 }

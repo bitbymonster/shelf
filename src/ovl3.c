@@ -35,6 +35,8 @@
 #define NONE 0xffffu
 
 static uint16_t nw;
+static uint8_t opened; /* zxnet_open has been called this pass */
+static uint8_t synced; /* the copy of the index has been checked against the server this session */
 
 static void say(const char *s) /* the footer */
 {
@@ -103,6 +105,9 @@ static uint16_t sync_index(void)
     uint32_t total = 0, pos = 8;
     uint16_t got, i, n, m, left;
     uint8_t *body, h, ok = 0;
+    if (synced && edit_on) /* one game, from the dialog: only CAPS LOCK in the list asks again */
+        return want.count;
+    synced = 0;
     if (get(NET_DIR "art.idx", 0, 8, &total, &body) != 8 || memcmp(body, "SAI1", 4))
         return 0;
     memcpy(want.magic, "SNT1", 4);
@@ -114,8 +119,10 @@ static uint16_t sync_index(void)
         ok = esx_f_read(h, &nh, sizeof nh) == sizeof nh && !memcmp(&nh, &want, sizeof nh);
         esx_f_close(h);
     }
-    if (ok)
+    if (ok) {
+        synced = 1;
         return want.count;
+    }
     say("Reading the server's list...");
     h = esx_f_open(NET_FILE, ESX_MODE_W | ESX_MODE_OPEN_CREAT_TRUNC);
     if (h == 0xff)
@@ -144,6 +151,7 @@ static uint16_t sync_index(void)
         esx_f_unlink(NET_FILE);
         return 0;
     }
+    synced = 1;
     return want.count;
 }
 
@@ -182,14 +190,30 @@ static uint8_t look_up(void)
     return 1;
 }
 
+/* start WiFi: what went wrong, or 0 */
+static const char *wifi(void)
+{
+    uint8_t r;
+    say("Starting WiFi...");
+    ZXN_WRITE_MMU1(PG_BUF); /* (zxnet's text buffers are in this page) */
+    r = zxnet_open(0);
+    opened = 1;
+    if (r != ZXNET_OK)
+        return r == ZXNET_NO_MODULE ? "No WiFi module answers" : "WiFi has no network (join one with .WIFI)";
+    say("Asking the server...");
+    return 0;
+}
+
 /* The pass, for the `listed` games ov_collect (ovl2.c) put in the list at MMU0. Returns how many pictures were saved. */
 uint16_t ov_net(uint8_t base, uint16_t listed, const char *home)
 {
     static char title[LFN_SHOW + 1];
     uint16_t i, ent, found = 0, saved = 0, tries = 0;
     uint32_t total;
-    uint8_t *body, r;
+    uint8_t *body, r, cached;
     const char *msg = 0;
+
+    opened = 0;
 
     esx_f_chdir(home);
     nw = listed;
@@ -201,15 +225,14 @@ uint16_t ov_net(uint8_t base, uint16_t listed, const char *home)
         wait_frames(100);
         return 0;
     }
-    say("Starting WiFi...");
-    ZXN_WRITE_MMU1(PG_BUF); /* (zxnet's text buffers are in this page) */
-    r = zxnet_open(0);
-    if (r != ZXNET_OK) {
-        msg = r == ZXNET_NO_MODULE ? "No WiFi module answers" : "WiFi has no network (join one with .WIFI)";
-    } else {
-        say("Asking the server...");
-        if (!look_up())
-            msg = "The server's list could not be read";
+    cached = synced && edit_on; /* look in the copy first: WiFi only if the picture is there */
+    if (!cached)
+        msg = wifi();
+    if (!msg && !look_up())
+        msg = "The server's list could not be read";
+    if (cached && !msg && LIST[0].pic != NONE) { /* (the list is at MMU0 after look_up) */
+        msg = wifi();
+        ZXN_WRITE_MMU0(PG_LIST);
     }
     if (!msg) {
         for (i = 0; i < nw; i++)
@@ -237,8 +260,10 @@ uint16_t ov_net(uint8_t base, uint16_t listed, const char *home)
                 msg = "Stopped";
         }
     }
-    ZXN_WRITE_MMU1(PG_BUF);
-    zxnet_close();
+    if (opened) {
+        ZXN_WRITE_MMU1(PG_BUF);
+        zxnet_close();
+    }
     ZXN_WRITE_MMU0(ROM);
     ZXN_WRITE_MMU1(ROM);
     {

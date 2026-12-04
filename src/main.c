@@ -604,7 +604,7 @@ struct state_head {
 static struct state_head st;
 
 enum { SORT_NAME, SORT_RECENT, SORT_PLAYED, SORT_FOLDER, SORT_ADDED, SORT_N };
-static const char *const sort_names[SORT_N] = {"name", "last played", "most played", "folder", "recently added"};
+static const char *const sort_names[SORT_N] = {"name", "recently played", "most played", "folder", "recently added"};
 static uint8_t sort_mode, sort_rev;
 
 #define REC_PER_PG 512 /* 5632 bytes of a page: the records are in two pages */
@@ -764,7 +764,7 @@ uint8_t grp_f, gtyping; /* the groups: members of each, the one shown, and the d
 /* what attach_all and the dialog put in an entry's `spare` */
 static uint16_t cus_flags(const struct cus *c)
 {
-    return c->colour | (c->name[0] ? SP_NAME : 0) | (c->pic[0] && c->pic[0] != 2 ? SP_PIC : 0) | ((uint16_t)c->group << 5) | (c->crop | c->cx | c->zoom ? SP_WIN : 0);
+    return c->colour | (c->name[0] ? SP_NAME : 0) | (c->pic[0] == 2 ? SP_NOPIC : c->pic[0] ? SP_PIC : 0) | ((uint16_t)c->group << 5) | (c->crop | c->cx | c->zoom ? SP_WIN : 0);
 }
 
 static struct cus *cus_at(uint16_t i)
@@ -1378,6 +1378,8 @@ static uint8_t imp_start(uint16_t e, uint8_t pv)
     if (!pv)
         BIT_CLR(imp_redo, e);
     ent_get(base_cur, e, &imp_ent);
+    if (imp_ent.spare & SP_NOPIC)
+        return 0;
     imp_nex = !imp_ent.stime && !imp_ent.sdate; /* no .bmp found by the scan: the game's own loading screen */
     if (pv && edit_netpic()) /* the dialog shows the server's picture: nothing to preview */
         return 0;
@@ -1582,6 +1584,8 @@ static uint16_t imp_pick(uint16_t first_pos)
         if (BIT_GET(imp_bad, e))
             continue;
         p = ent_ptr(base_cur, e);
+        if (p->spare & SP_NOPIC)
+            continue;
         stime = p->stime;
         sdate = p->sdate;
         art = p->art;
@@ -1754,7 +1758,7 @@ static void art_pump(void)
         for (i = r * GRID_COLS; i < r * GRID_COLS + GRID_COLS && i < view_count; i++) {
             e = view_at(i);
             a = ent_ptr(base_cur, e)->art;
-            if (a != NONE16 && !BIT_GET(art_done, e)) {
+            if (a != NONE16 && !(ent_ptr(base_cur, e)->spare & SP_NOPIC) && !BIT_GET(art_done, e)) {
                 esx_f_seek(art_fh, ART_DATA_OFF + (uint32_t)a * ART_BYTES, ESX_SEEK_SET);
                 if (esx_f_read(art_fh, ART_THUMB, ART_BYTES) == ART_BYTES)
                     l2_blit_rows((i % GRID_COLS) * CELL_W + 4, (r & 3) * CELL_H + 4, ART_W, ART_H, ART_THUMB);
@@ -2180,7 +2184,8 @@ static void launch_selected(void)
  * changes (saved to shelf.cus), BREAK puts everything back. The box is drawn over the grid's rows, which
  * come back from draw_all when it closes. */
 static uint16_t edit_dir;
-static uint8_t edit_on, edit_made;
+uint8_t edit_on;
+static uint8_t edit_made;
 uint8_t pic_dir, pic_none, pic_ready, pic_n, pic_sel;
 uint8_t edit_field, edit_pos, edit_art, edit_cropped, dlg_y;
 static uint16_t edit_e; /* the entry being edited */
@@ -2247,6 +2252,8 @@ static void edit_sync(void)
         *c = ec;
     e = ent_ptr(base_cur, edit_e);
     e->spare = (e->spare & SP_FAV) | cus_flags(&ec);
+    if (ec.pic[0] == PIC_NET && !st_net) /* looked up, and the server has none */
+        e->spare |= SP_NOPIC;
     if (dlg_dirty & 1)
         draw_bars(); /* (the footer shows the name) */
     ovl_draw(0);
@@ -2255,8 +2262,11 @@ static void edit_sync(void)
 /* The picture on the dialog's tile comes from the picture file; it is read again when it has been imported. */
 static uint8_t edit_load(void)
 {
-    uint16_t a = ent_ptr(base_cur, edit_e)->art;
-    edit_art = a != NONE16;
+    struct entry *e = ent_ptr(base_cur, edit_e);
+    uint16_t a = e->art;
+    edit_art = a != NONE16 && !(e->spare & SP_NOPIC);
+    if (!edit_art)
+        BIT_CLR(art_done, edit_e); /* read again if a picture comes back */
     if (edit_art && art_fh != 0xff && !BIT_GET(art_done, edit_e)) {
         esx_f_seek(art_fh, ART_DATA_OFF + (uint32_t)a * ART_BYTES, ESX_SEEK_SET);
         if (esx_f_read(art_fh, ART_THUMB, ART_BYTES) != ART_BYTES)
@@ -2374,6 +2384,11 @@ static void edit_end(uint8_t keep)
             imp_idle = 0;
         }
     } else {
+        if (ec.pic[0] == PIC_NET && !st_net) { /* nothing was found: automatic */
+            ec.pic[0] = 0;
+            BIT_SET(imp_redo, edit_e);
+            imp_idle = 0;
+        }
         edit_sync(); /* (a new group's name was settled by the key that kept it) */
         far_map(PG_OVL);
         grp_account(1);
@@ -2388,8 +2403,7 @@ static void edit_end(uint8_t keep)
     draw_all(); /* the grid again, and the frame */
 }
 
-/* The Internet source: this game's picture from the server (net_get, below), kept to show again; if there is none, back to
- * automatic. */
+/* The Internet source: this game's picture from the server (net_get, below), kept to show again. */
 static uint16_t net_get(uint16_t only);
 static void edit_fetch(void)
 {
@@ -2398,8 +2412,6 @@ static void edit_fetch(void)
         edit_load();
         stash(STASH_NET, 1);
         st_net = 1;
-    } else {
-        ec.pic[0] = 0;
     }
 }
 
@@ -2419,7 +2431,10 @@ static void edit_done(uint8_t r)
             if (ec.pic[0] == PIC_NET && !st_net)
                 edit_fetch();
         }
-        if (edit_netpic()) {
+        if (ec.pic[0] == 2 || (ec.pic[0] == PIC_NET && !st_net)) { /* nothing there: the coloured tile */
+            edit_art = edit_cropped = 0;
+            dlg_dirty |= 2;
+        } else if (edit_netpic()) {
             if (r == 4) {
                 stash(STASH_NET, 0);
                 art_put(edit_e); /* (BREAK puts the old one back) */

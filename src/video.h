@@ -57,4 +57,24 @@ void tm_clear(void);
 void tm_target(uint8_t header);
 void tm_clear_rect(uint8_t col, uint8_t row, uint8_t w, uint8_t h);
 void tm_text(uint8_t col, uint8_t row, const char *s, uint8_t group, uint8_t maxlen);
+/* the sprites' layout, for video.c and ov_sprites_init (ovl2.c) */
+#define HEADER_H 24 /* three text rows */
+#define FOOTER_Y 216 /* relative to the top of the interface: one text row */
+#define PAT_SOLID 0
+#define PAT_HBAR 1
+#define PAT_VBAR 2
+#define PAT_BLACK 3
+#define PAT_LED 7 /* the red light: 2x2 pixels, sprite palette entry 255 */
+#define PAT_LOGO 4 /* 4-6: the logo, three 16x16 pieces, 8 bits, palette entries 4 up (in bank 40, after the tiles) */
+#define SPR_FRAME 0
+#define SPR_BARS 8 /* 8-16: three bars for the header (two high) and one for the footer */
+#define SPR_MARGINS 17
+#define SPR_LOGO 23
+#define SPR_LED 26
+#define LOGO_OFF 3072 /* in the tile pages: a count, the colours (padded to 32 bytes), the patterns */
+#define SPR_TRANSP 0xe3
+void sprite(uint8_t n, uint16_t x, uint8_t y, uint8_t a2, uint8_t pattern, uint8_t a4);
+void pattern_upload(uint8_t n, const uint8_t *p);
+void sprites_off(void);
+
 #endif

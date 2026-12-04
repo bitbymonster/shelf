@@ -76,8 +76,8 @@ THE KEYS
                   with no tag), then back to all
   EXTEND          make the game a favourite (red heart), or
                   not. Favourites float to the top
-  TRUE VIDEO      next sort order: name, last played, most
-                  played, folder, recently added
+  TRUE VIDEO      next sort order: name, recently played,
+                  most played, folder, recently added
   INV VIDEO       flip the order round
   EDIT            change the game's name, picture, colour and
                   tag (see below)
@@ -145,6 +145,9 @@ you can change; LEFT and RIGHT change the one you're on.
            to 12 tags, 12 letters each. A tag with no games in
            it disappears.
 
+If you pick File and there are no picture files to be had, the
+game gets a plain coloured tile, which stays if you press ENTER.
+
 ENTER or EDIT keeps what you've done. BREAK puts everything back
 how it was, the picture included.
 
@@ -152,7 +155,9 @@ Choosing "Internet lookup" fetches the picture right there in
 the edit box (it takes a few seconds). Shelf holds on to it
 while the box is open, so you can flip to another source and
 back without fetching it again. If the server has nothing for
-the game, the source goes back to Automatic.
+the game you see a plain tile; keep that and the source goes
+back to Automatic. The server's list is only fetched once each
+time you run Shelf (CAPS LOCK in the list fetches it again).
 
 
 Where pictures come from

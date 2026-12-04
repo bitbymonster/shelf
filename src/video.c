@@ -85,8 +85,6 @@ static void build_tiles(void)
  * NR $64 = 32 makes "line 0" the first row of the 320x256 area whatever the video timing is.
  * The 224 lines of the interface sit in the middle of the 256, SCR_TOP lines down, so a screen that crops
  * the top and bottom edges takes only blank margin (black sprites; the tilemap is clipped to the interface). */
-#define HEADER_H 24 /* three text rows */
-#define FOOTER_Y 216 /* relative to the top of the interface: one text row */
 #define WAIT(v) (0x8000u | (v)),  /* hpos 0 */
 #define MOVE(r, x) (((r) << 8) | (x)),
 static const uint16_t copper_prog[] = {
@@ -152,21 +150,8 @@ void video_wait_frame(void)
  * Patterns (256 bytes, 16x16, 8 bits, sprite palette index; 0xE3 is transparent):
  *   0 solid bar colour (index 1)     1 horizontal bar: top 3 rows, index 2     2 vertical bar: left 3 columns
  *   3 solid black (index 3) */
-#define PAT_SOLID 0
-#define PAT_HBAR 1
-#define PAT_VBAR 2
-#define PAT_BLACK 3
-#define PAT_LED 7 /* the red light: 2x2 pixels, sprite palette entry 255 */
-#define PAT_LOGO 4 /* 4-6: the logo, three 16x16 pieces, 8 bits, palette entries 4 up (in bank 40, after the tiles) */
-#define SPR_FRAME 0
-#define SPR_BARS 8 /* 8-16: three bars for the header (two high) and one for the footer */
-#define SPR_MARGINS 17
-#define SPR_LOGO 23
-#define SPR_LED 26
-#define LOGO_OFF 3072 /* in the tile pages: a count, the colours (padded to 32 bytes), the patterns */
-#define SPR_TRANSP 0xe3
 
-static void sprite(uint8_t n, uint16_t x, uint8_t y, uint8_t a2, uint8_t pattern, uint8_t a4)
+void sprite(uint8_t n, uint16_t x, uint8_t y, uint8_t a2, uint8_t pattern, uint8_t a4)
 {
     ZXN_WRITE_REG(NR_SPR_SLOT, n);
     ZXN_WRITE_REG(NR_SPR_A0, (uint8_t)x);
@@ -191,7 +176,7 @@ static void sprite_hide(uint8_t n)
     ZXN_WRITE_REG(NR_SPR_A3, 0); /* not visible */
 }
 
-static void pattern_upload(uint8_t n, const uint8_t *p)
+void pattern_upload(uint8_t n, const uint8_t *p)
 {
     uint16_t k;
     z80_outp(0x303b, n);
@@ -200,7 +185,7 @@ static void pattern_upload(uint8_t n, const uint8_t *p)
 }
 
 /* Every sprite off: what Shelf leaves behind must not show in whatever runs next (or sits there from before). */
-static void sprites_off(void)
+void sprites_off(void)
 {
     uint8_t i = 0, a;
     do {
@@ -212,47 +197,7 @@ static void sprites_off(void)
     } while (++i < 128);
 }
 
-static void sprites_init(void)
-{
-    uint8_t *pat = (uint8_t *)0x4000; /* scratch: the thumbnail buffer is not in use yet */
-    uint8_t i, x, y;
-    sprites_off();
-    memset(pat, 1, 256);
-    pattern_upload(PAT_SOLID, pat);
-    for (y = 0; y < 16; y++)
-        for (x = 0; x < 16; x++)
-            pat[y * 16 + x] = y < 3 ? 2 : SPR_TRANSP;
-    pattern_upload(PAT_HBAR, pat);
-    for (y = 0; y < 16; y++)
-        for (x = 0; x < 16; x++)
-            pat[y * 16 + x] = x < 3 ? 2 : SPR_TRANSP;
-    pattern_upload(PAT_VBAR, pat);
-    memset(pat, 3, 256);
-    pattern_upload(PAT_BLACK, pat);
-    memset(pat, SPR_TRANSP, 256);
-    pat[0] = pat[1] = pat[16] = pat[17] = 255;
-    pattern_upload(PAT_LED, pat);
-    ZXN_WRITE_REG(NR_PAL_CTRL, 0x20); /* sprites, first palette */
-    ZXN_WRITE_REG(NR_PAL_INDEX, 1);
-    ZXN_WRITE_REG(0x41, 0x00);         /* 1: the bar colour: black */
-    ZXN_WRITE_REG(0x41, 0xfc);         /* 2: the frame colour, which video_frame_colour() pulses */
-    ZXN_WRITE_REG(0x41, 0x00);         /* 3: black */
-    far_map(PG_TILES); /* the logo: patterns and colours come from the tile bank */
-    ZXN_WRITE_REG(NR_PAL_INDEX, 255);
-    ZXN_WRITE_REG(0x41, 0xe0); /* the light: red */
-    ZXN_WRITE_REG(NR_PAL_INDEX, 4);
-    for (i = 0; i < FAR_WIN[LOGO_OFF]; i++)
-        ZXN_WRITE_REG(0x41, FAR_WIN[LOGO_OFF + 1 + i]);
-    for (i = 0; i < 3; i++) {
-        pattern_upload(PAT_LOGO + i, FAR_WIN + LOGO_OFF + 32 + i * 256);
-        sprite(SPR_LOGO + i, i * 16, SCR_TOP, 0, PAT_LOGO + i, 0);
-        sprite(SPR_BARS + i, i * 128, SCR_TOP, 0, PAT_SOLID, 0x18);                  /* header: 3 x 128 px (8x wide), 16 high... */
-        sprite(SPR_BARS + 3 + i, i * 128, SCR_TOP + HEADER_H - 16, 0, PAT_SOLID, 0x18); /* ...and again to reach 24 */
-        sprite(SPR_BARS + 6 + i, i * 128, SCR_TOP + FOOTER_Y, 0, PAT_SOLID, 0x18);   /* footer */
-        sprite(SPR_MARGINS + i, i * 128, 0, 0, PAT_BLACK, 0x18);                     /* above the header */
-        sprite(SPR_MARGINS + 3 + i, i * 128, SCR_TOP + SCR_H, 0, PAT_BLACK, 0x18);   /* below the footer */
-    }
-}
+void ov_sprites_init(void); /* ovl2.c: run once, so not in the program */
 
 /* The selection frame is eight stretched sprites round an 80x64 cell with its top left at (x, y) on
  * screen: two 64-wide bars (4x wide) along the top and the bottom, and two 32-tall bars (2x tall)
@@ -364,7 +309,8 @@ void video_init(void)
     build_tiles();
     regs(init_regs + 2, sizeof init_regs / 2 - 1);
     tm_clear();
-    sprites_init();
+    far_map(81); /* PG_OVL2 in main.c */
+    ov_sprites_init();
     ZXN_WRITE_REG(NR_ULA_CTRL, saved[9] | 0x80); /* ULA off */
     ZXN_WRITE_REG(NR_L2_TRANSP, 0); /* black is Layer 2's transparent colour (not magenta, 0xE3): it shows the fallback colour, also black */
     ZXN_WRITE_REG(NR_FALLBACK, 0);

@@ -33,7 +33,7 @@ Pillow: `pip install pillow`). `make NET_HOST=... NET_PORT=... NET_DIR=...` buil
 | GRAPH | show the next tag: all games, each tag that has games in it, then "none" (the games with no tag, shown once any game is tagged), then all again |
 | CAPS LOCK | get pictures online (below) for the games that have none, or only their loading screen (in the edit screen, use the *Internet lookup* source instead) |
 | EXTEND | toggle the selected game as a favourite: favourites are pinned to the top (red heart badge), then the sort order applies |
-| TRUE VIDEO | next sort order: name, last played, most played, folder, recently added (by the file's date) |
+| TRUE VIDEO | next sort order: name, recently played, most played, folder, recently added (by the file's date) |
 | INV VIDEO | reverse the sort order |
 | EDIT | the edit screen for the selected game (below) |
 | ENTER | launch (records last-launched and launch count in `shelf.d/shelf.dat` first) |
