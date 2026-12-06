@@ -5,9 +5,11 @@
 #pragma constseg BANK_41_H
 #include <ctype.h>
 #include <z80.h>
+#include <arch/zxn.h>
 #include <string.h>
 #include "video.h"
 #include <arch/zxn/esxdos.h>
+#include "far.h"
 #include "shelf.h"
 #include "version.h"
 
@@ -606,4 +608,80 @@ uint8_t ov_matches(const char *filter, const char *title)
         }
     }
     return 1;
+}
+
+/* ---- a game that moved ----
+ * Everything kept about a game (history, customisations, its atlas picture) is under a key made from its folder and file name,
+ * so a game moved to another folder would start again. When a rescan finds that a game has gone (its key is in the old list, not
+ * the new) and one game of the same title has come (the new list, not the old), and no other pair is in doubt, main.c puts the
+ * old game's records under the new key (move_one). This finds the pairs, between the end of the scan and the swap of the lists:
+ * it reads the entry pages through MMU1 (the far window is where this code is) and keeps its sets in imp_bad (gone) and imp_redo
+ * (new), which attach_all clears. */
+#define ENT(i) ((const struct ent_head *)(0x2000 + (((i) & 127) << 6)))
+#define BITG(a, i) ((a)[(i) >> 3] & (1 << ((i) & 7)))
+#define BITS(a, i) ((a)[(i) >> 3] |= (1 << ((i) & 7)))
+#define HS ((uint16_t *)0x1000) /* the second half of the view's page (nothing uses it between scans), at MMU0: 2048 slots, entry + 1 */
+
+static const struct ent_head *ent(uint8_t base, uint16_t i)
+{
+    ZXN_WRITE_MMU1(base + (uint8_t)(i >> 7));
+    return ENT(i);
+}
+
+/* In `bits`, the entries of `from` whose key is not among the keys of `in` */
+static void keys_not_in(uint8_t from, uint16_t nf, uint8_t in, uint16_t ni, uint8_t *bits)
+{
+    uint16_t i, h, v;
+    uint32_t k;
+    memset(HS, 0, 4096);
+    for (i = 0; i < ni; i++) {
+        for (h = (uint16_t)ent(in, i)->key & 2047; HS[h]; h = (h + 1) & 2047)
+            ;
+        HS[h] = i + 1;
+    }
+    for (i = 0; i < nf; i++) {
+        k = ent(from, i)->key;
+        for (h = (uint16_t)k & 2047; (v = HS[h]) != 0 && ent(in, v - 1)->key != k; h = (h + 1) & 2047)
+            ;
+        if (!v)
+            BITS(bits, i);
+    }
+}
+
+/* How many entries of `base` in the set `bits` have this title (hash `h`); *last is the last of them */
+static uint16_t titled(uint8_t base, uint16_t n, const uint8_t *bits, uint16_t h, const char *t, uint16_t *last)
+{
+    uint16_t j, c = 0;
+    const struct ent_head *e;
+    for (j = 0; j < n; j++)
+        if (BITG(bits, j) && (e = ent(base, j))->h16 == h && !strcasecmp(e->title, t))
+            c++, *last = j;
+    return c;
+}
+
+/* bc, nc: the old list (what was on screen), bn, nn: the new one. The next moved game from entry `i` of the old list on: its
+ * number is returned and the new list's *pj; 0xffff when there are no more. Start with i = 0, and go on with the number + 1. */
+uint16_t ov_moved(uint8_t bc, uint16_t nc, uint8_t bn, uint16_t nn, uint16_t i, uint16_t *pj)
+{
+    char ta[LFN_SHOW + 1];
+    uint16_t ha, hit;
+    if (!i) {
+        memset(imp_bad, 0, 128);
+        memset(imp_redo, 0, 128);
+        ZXN_WRITE_MMU0(PG_IDX);
+        keys_not_in(bc, nc, bn, nn, imp_bad);  /* gone */
+        keys_not_in(bn, nn, bc, nc, imp_redo); /* new */
+        ZXN_WRITE_MMU0(ROM);
+    }
+    for (; i < nc; i++) {
+        if (!BITG(imp_bad, i))
+            continue;
+        strcpy(ta, ent(bc, i)->title);
+        ha = ent(bc, i)->h16;
+        /* one of that title has come, and only this one has gone (else: which is which?) */
+        if (titled(bn, nn, imp_redo, ha, ta, pj) == 1 && titled(bc, nc, imp_bad, ha, ta, &hit) == 1)
+            break;
+    }
+    ZXN_WRITE_MMU1(ROM); /* (esxDOS is next) */
+    return i < nc ? i : 0xffffu;
 }

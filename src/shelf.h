@@ -92,13 +92,43 @@ extern uint8_t dlg_dirty; /* the fields of the dialog to draw again: 1 name, 2 p
 extern uint8_t edit_field, edit_pos, edit_art, edit_cropped, dlg_y; /* the dialog's state (main.c) */
 
 extern uint8_t pic_dir, pic_none; /* the file field: which way it was moved; no pictures found */
-extern uint8_t imp_fh, imp_bpp, imp_topdown, imp_band, imp_ula, imp_pv, imp_ow, imp_oh, imp_cols, art_fh;
-extern uint8_t pv_state, pv_rect, pv_rx, pv_ry, pv_rw, pv_rh; /* the importer's state, and the preview's */
-extern uint32_t imp_off, imp_stride;
-extern uint8_t imp_a_n, imp_a_bpp, imp_a_gl, imp_rskip, imp_rk, imp_sh; /* the importer's row loop, and ovl2.asm's state */
+extern uint8_t imp_fh, art_fh;
+/* The importer's state, at fixed addresses in the ULA area (main.c has no room for it; zeroed at start): 49 bytes from IMP_VARS */
+#define IMP_VARS 0x52a0
+#define IMP_VARS_LEN 49
+#define imp_off (*(uint32_t *)0x52a0) /* a ULA screen's place in the file: its rows are read one at a time */
+#define imp_stride (*(uint32_t *)0x52a4)
+#define imp_pendb (*(uint32_t *)0x52a8) /* bytes to skip before the next row is read */
+#define imp_rec (*(uint16_t *)0x52ac)
+#define imp_w (*(uint16_t *)0x52ae)
+#define imp_h (*(uint16_t *)0x52b0)
+#define imp_x0 (*(uint16_t *)0x52b2)
+#define imp_cw (*(uint16_t *)0x52b4)
+#define imp_y0 (*(uint16_t *)0x52b6)
+#define imp_ch (*(uint16_t *)0x52b8)
+#define imp_r (*(uint16_t *)0x52ba)
+#define imp_re (*(uint16_t *)0x52bc)
+#define imp_rows (*(uint16_t *)0x52be)
+#define imp_bpp (*(uint8_t *)0x52c0)
+#define imp_topdown (*(uint8_t *)0x52c1)
+#define imp_band (*(uint8_t *)0x52c2)
+#define imp_ula (*(uint8_t *)0x52c3)
+#define imp_pv (*(uint8_t *)0x52c4)
+#define imp_ow (*(uint8_t *)0x52c5)
+#define imp_oh (*(uint8_t *)0x52c6)
+#define imp_cols (*(uint8_t *)0x52c7)
+#define pv_state (*(uint8_t *)0x52c8) /* the dialog's preview of the whole picture */
+#define pv_rect (*(uint8_t *)0x52c9)
+#define pv_rx (*(uint8_t *)0x52ca)
+#define pv_ry (*(uint8_t *)0x52cb)
+#define pv_rw (*(uint8_t *)0x52cc)
+#define pv_rh (*(uint8_t *)0x52cd)
+#define imp_rskip (*(uint8_t *)0x52ce)
+#define imp_rk (*(uint8_t *)0x52cf)
+#define imp_sh (*(uint8_t *)0x52d0)
+#define find_pic_sfn ((char *)0x52d1) /* 13 */
+extern uint8_t imp_a_n, imp_a_bpp, imp_a_gl; /* the importer's row loop, and ovl2.asm's state */
 extern uint16_t imp_a_src, imp_a_ap, imp_a_cx;
-extern uint32_t imp_pendb; /* bytes to skip before the next row is read */
-extern uint16_t imp_rec, imp_w, imp_h, imp_x0, imp_cw, imp_y0, imp_ch, imp_r, imp_re, imp_rows;
 void win_calc(uint8_t xi, uint8_t yi, uint8_t z, uint16_t *o); /* ovl.c: the window (x0, width, y0, height) of the picture */
 void imp_fail(void);
 
@@ -112,6 +142,7 @@ struct bars {
 };
 #define bars (*(struct bars *)0x4d0a) /* 18 bytes */
 
+#define imp_redo ((uint8_t *)0x5220)       /* 128: bit set: import this picture again (its crop or file changed) */
 #define imp_bad ((uint8_t *)0x4e70)        /* 128: bit set: a picture that could not be imported; not tried again this run */
 extern volatile uint8_t led_hold;   /* the red light stays on while this counts down (frames) */
 uint16_t take_keys(void);           /* the keys that went down since the last call */
@@ -122,6 +153,7 @@ extern uint8_t pic_ready, pic_n, pic_sel; /* the dialog's list of pictures (ovl2
 uint8_t pic_path(uint8_t k, char *dp);
 uint8_t ends_with(const char *s, const char *ext);
 void ov_pic_pick(void); /* ovl2.c: step the dialog's picture */
+uint16_t ov_moved(uint8_t bc, uint16_t nc, uint8_t bn, uint16_t nn, uint16_t i, uint16_t *pj); /* ovl.c: the next game that moved folder (see move_one in main.c) */
 uint8_t art_put(uint16_t e);       /* store ART_THUMB as game e's picture in the atlas */
 uint16_t ov_net(uint8_t base, uint16_t listed, const char *home); /* ovl3.c: the get-art pass, for the games ov_collect listed */
 uint16_t ov_collect(uint8_t base, uint16_t count, uint16_t only); /* ovl2.c: list the games that want a picture (at MMU0); how many */

@@ -170,5 +170,104 @@ class EditDialogFileRow(unittest.TestCase):
         self.assertEqual(highlighted(self.shots["colour_after_file"]), ["colour"])
 
 
+# ---- a game moved to another folder keeps its history, customisations and picture (src/ovl.c ov_moved, main.c move_one) ----
+
+import struct
+
+
+def entry_key(path):
+    """main.c's entry_key: djb2 over "FOLDER/FILE.NEX", upper case."""
+    h = 5381
+    for c in path.upper():
+        h = (h * 33 + ord(c)) & 0xFFFFFFFF
+    return h or 1
+
+
+def tiny_bmp(w=144, h=72):
+    row = (w * 3 + 3) & ~3
+    px = b"".join(b"".join(bytes(((x * 2) & 255, (y * 3) & 255, 120)) for x in range(w)).ljust(row, b"\0") for y in range(h))
+    return (b"BM" + struct.pack("<IHHI", 54 + len(px), 0, 0, 54) +
+            struct.pack("<IiiHHIIiiII", 40, w, h, 1, 24, 0, len(px), 2835, 2835, 0, 0) + px)
+
+
+def run_shelf(root, frames=900):
+    """Run Shelf headless on `root` as its SD card for a while, then exit."""
+    tmp = tempfile.mkdtemp(prefix="shelf-run-")
+    try:
+        script = os.path.join(tmp, "t.jds")
+        with open(script, "w") as f:
+            f.write("on frame when FRAME == %d do\n    exit 0\nend\n" % frames)
+        r = subprocess.run([JNEXT, "--headless", "--load", NEX, "--esxdos-stub", "--esxdos-stub-root", root,
+                            "--esxdos-stub-writable", "--script", script], capture_output=True, text=True, timeout=300)
+        if r.returncode != 0:
+            raise RuntimeError("jnext exited %d:\n%s" % (r.returncode, r.stderr[-2000:]))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def read_keys(sd):
+    """(customisation keys, history keys, atlas titles) from the files in shelf.d."""
+    cus = open(os.path.join(sd, "shelf.cus"), "rb").read()
+    n = struct.unpack_from("<H", cus, 4)[0]
+    ck = [struct.unpack_from("<I", cus, 162 + i * 112)[0] for i in range(n)]
+    dat = open(os.path.join(sd, "shelf.dat"), "rb").read()
+    n = struct.unpack_from("<H", dat, 6)[0]
+    hk = [struct.unpack_from("<I", dat, 10 + i * 11)[0] for i in range(n)]
+    art = open(os.path.join(sd, "shelf.art"), "rb").read()
+    n = struct.unpack_from("<H", art, 4)[0]
+    return ck, hk, [art[8 + i * 32:8 + i * 32 + 32].split(b"\0")[0] for i in range(n)]
+
+
+@unittest.skipUnless(os.path.exists(JNEXT) and os.path.exists(NEX), "needs JNext and build/shelf.nex")
+class MovedGame(unittest.TestCase):
+    def setup_card(self, tmp, folders):
+        root = os.path.join(tmp, "sd")
+        for d in ["shelf.d", "One", "Two", "Three"]:
+            os.makedirs(os.path.join(root, d))
+        for d in folders:
+            with open(os.path.join(root, d, "Zeta.nex"), "wb") as f:
+                f.write(tiny_nex())
+        with open(os.path.join(root, "One", "Zeta.bmp"), "wb") as f:
+            f.write(tiny_bmp())
+        run_shelf(root)  # the first scan: the list is cached and the picture goes in the atlas
+        sd = os.path.join(root, "shelf.d")
+        ka = entry_key("ONE/ZETA.NEX")
+        rec = struct.pack("<IBB", ka, 3, 0) + b"Moved Zeta".ljust(31, b"\0") + bytes(46 + 28 + 1)
+        with open(os.path.join(sd, "shelf.cus"), "wb") as f:
+            f.write(b"SHC4" + struct.pack("<H", 1) + bytes(156) + rec)
+        with open(os.path.join(sd, "shelf.dat"), "wb") as f:
+            f.write(b"SHL4" + struct.pack("<HHBB", 5, 1, 0, 0) + struct.pack("<IHHBH", ka, 5, 7, 1, 0))
+        return root, sd
+
+    def test_a_moved_game_keeps_its_history_name_and_picture(self):
+        tmp = tempfile.mkdtemp(prefix="shelf-moved-")
+        try:
+            root, sd = self.setup_card(tmp, ["One"])
+            for ext in ("nex", "bmp"):
+                shutil.move(os.path.join(root, "One", "Zeta." + ext), os.path.join(root, "Two", "Zeta." + ext))
+            run_shelf(root)
+            kb = entry_key("TWO/ZETA.NEX")
+            ck, hk, art = read_keys(sd)
+            self.assertEqual((ck, hk), ([kb], [kb]))
+            self.assertEqual(art, [b"Zeta~%04x" % (kb & 0xFFFF)])  # renamed, not added
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_two_games_of_one_title_gone_is_not_a_guess(self):
+        tmp = tempfile.mkdtemp(prefix="shelf-moved-")
+        try:
+            root, sd = self.setup_card(tmp, ["One", "Three"])
+            os.remove(os.path.join(root, "One", "Zeta.nex"))
+            os.remove(os.path.join(root, "Three", "Zeta.nex"))
+            shutil.copy(os.path.join(root, "One", "Zeta.bmp"), os.path.join(root, "Two", "Zeta.bmp"))
+            with open(os.path.join(root, "Two", "Zeta.nex"), "wb") as f:
+                f.write(tiny_nex())
+            run_shelf(root)
+            ck, hk, _ = read_keys(sd)
+            self.assertEqual((ck, hk), ([entry_key("ONE/ZETA.NEX")], [entry_key("ONE/ZETA.NEX")]))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()

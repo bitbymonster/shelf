@@ -24,6 +24,9 @@ The first time, Shelf has to read all your folders, which can
 take a little while. After that it starts straight away and
 checks the card again in the background. Added or removed some
 games? Nothing to do, they'll turn up (or vanish) as it goes.
+Moved a game to another folder? It keeps its favourite mark,
+play count, name, colour, tag and picture, as long as it is
+the only game of that name to go and the only one to arrive.
 
 
 I'M A GAME DEVELOPER. HOW DO I MAKE MY TITLES

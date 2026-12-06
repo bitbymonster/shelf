@@ -128,7 +128,6 @@ typedef char assert_skey_size[sizeof(struct skey) == 41 ? 1 : -1];
 #define fbuf ((char *)0x4d1c)             /* FILTER_MAX + 1: what is typed to narrow the list (zeroed at start) */
 #define home ((char *)0x5030)              /* 48: the folder Shelf started in; a failed launch may leave us elsewhere */
 #define scan_path ((char *)0x5060)         /* 32: the folder being scanned */
-#define imp_redo ((uint8_t *)0x5220)       /* 128: bit set: import this picture again (its crop or file changed) */
 
 /* The folders found, in two sets of eight pages (cur and nxt, as with the entries): four of 8.3 paths, 32 bytes
  * apiece ([0] is "."), 256 to a page; and four for the long names, shown in the footer. The first of those has
@@ -1286,13 +1285,9 @@ static uint8_t st_undo, st_net, st_back, st_moved; /* st_moved: the source or fi
 static uint16_t st_stamp[2];
 static uint8_t edit_netpic(void);
 static uint16_t imp_e;
-uint8_t imp_fh = 0xff, imp_bpp, imp_topdown, imp_band, imp_ula, imp_pv, imp_ow, imp_oh, imp_cols;
-uint32_t imp_off; /* a ULA screen's place in the file: its rows are read one at a time */
-uint16_t imp_rec, imp_w, imp_h, imp_x0, imp_cw, imp_y0, imp_ch, imp_r, imp_re, imp_rows;
-uint32_t imp_stride, imp_pendb;
-uint8_t imp_a_n, imp_a_bpp, imp_a_gl, imp_rskip, imp_rk, imp_sh;
+uint8_t imp_fh = 0xff;
+uint8_t imp_a_n, imp_a_bpp, imp_a_gl; /* (the rest of the importer's state is at fixed addresses: shelf.h) */
 uint16_t imp_a_src, imp_a_ap, imp_a_cx;
-uint8_t pv_state, pv_rect, pv_rx, pv_ry, pv_rw, pv_rh; /* the dialog's preview of the whole picture (below) */
 static void imp_abort(void)
 {
     if (imp_fh != 0xff)
@@ -1339,7 +1334,7 @@ static uint8_t find_sidecar(const char *dirpath, const char *title, char *out, c
 /* The full path of the picture for imp_ent: a .bmp beside the game or in an art folder. */
 static uint8_t find_pic(char *out)
 {
-    static char sfn[13];
+    char *sfn = find_pic_sfn;
     char *c = (char *)bounce;
     uint16_t d = imp_ent.dir;
     uint8_t art = (imp_ent.sdate & ART_FLAG) != 0, k;
@@ -2071,6 +2066,42 @@ static uint8_t scan_same(void)
     return 1;
 }
 
+/* Game i of cur has gone and game j of nxt (the same title) has come: what was kept under the old key goes under the new one,
+ * unless the new key has its own. Returns 1 history moved, 2 customisations, 4 the atlas picture. */
+static uint8_t move_one(uint16_t i, uint16_t j)
+{
+    uint32_t ka, kb;
+    uint16_t a;
+    uint8_t m = 0;
+    struct rec *r;
+    struct cus *c;
+    ent_get(base_cur, i, &te);
+    ent_get(base_nxt, j, &be);
+    ka = te.key;
+    kb = be.key;
+    if (!find_rec(kb) && (r = find_rec(ka)) != 0) {
+        r->key = kb;
+        m = 1;
+    }
+    if (!cus_find(kb) && (c = cus_find(ka)) != 0) {
+        c->key = kb;
+        m |= 2;
+    }
+    memset(tbuf, 0, ART_TITLE);
+    art_key(&te, sbuf);
+    art_key(&be, tbuf);
+    a = art_find(sbuf, hash16(sbuf));
+    ka = hash16(tbuf);
+    if (a != NONE16 && art_find(tbuf, (uint16_t)ka) == NONE16) { /* (no atlas open: nothing found) */
+        esx_f_seek(art_fh, ART_KEYS_OFF + (uint32_t)a * ART_TITLE, ESX_SEEK_SET);
+        esx_f_write(art_fh, tbuf, ART_TITLE);
+        memcpy(art_title(a), tbuf, ART_TITLE);
+        art_hash_add(a, (uint16_t)ka);
+        m |= 4;
+    }
+    return m;
+}
+
 /* The rescan has finished: swap it in if it differs from the cache, keeping the same item selected. */
 static uint8_t finish_scan(void) /* 1 if the list changed (the screen needs drawing again) */
 {
@@ -2083,6 +2114,21 @@ static uint8_t finish_scan(void) /* 1 if the list changed (the screen needs draw
     if (had)
         key = ent_ptr(base_cur, view_at(selected))->key;
     imp_abort(); /* it indexes into cur */
+    if (cur_count && nxt_count) { /* a game moved to another folder keeps its history, customisations and picture */
+        for (i = 0, o = 0; (far_map(PG_OVL), i = ov_moved(base_cur, cur_count, base_nxt, nxt_count, i, &keep)) != NONE16; i++)
+            o |= move_one(i, keep);
+        keep = NONE16;
+        if (o & 1) {
+            rec_hash_build();
+            state_save();
+        }
+        if (o & 2) {
+            cus_hash_build();
+            cus_save();
+        }
+        if (o & 4)
+            esx_f_sync(art_fh); /* the file's length is only on the card once it is flushed */
+    }
     t = base_cur;
     base_cur = base_nxt;
     base_nxt = t;
@@ -2538,6 +2584,7 @@ void main(void)
 {
     uint16_t pressed;
     uint8_t c;
+    memset((void *)IMP_VARS, 0, IMP_VARS_LEN); /* the importer's state, in the ULA area */
     esx_f_getcwd(home);
     far_init();
     /* Shelf polls; with the ROM's interrupt running, a key press makes it scan the keyboard and
