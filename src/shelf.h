@@ -95,7 +95,7 @@ extern uint8_t pic_dir, pic_none; /* the file field: which way it was moved; no 
 extern uint8_t imp_fh, art_fh;
 /* The importer's state, at fixed addresses in the ULA area (main.c has no room for it; zeroed at start): 49 bytes from IMP_VARS */
 #define IMP_VARS 0x52a0
-#define IMP_VARS_LEN 49
+#define IMP_VARS_LEN 80 /* to $52f0: the importer's, then main.c's scroll variables (find_pic_sfn is in the middle) */
 #define imp_off (*(uint32_t *)0x52a0) /* a ULA screen's place in the file: its rows are read one at a time */
 #define imp_stride (*(uint32_t *)0x52a4)
 #define imp_pendb (*(uint32_t *)0x52a8) /* bytes to skip before the next row is read */

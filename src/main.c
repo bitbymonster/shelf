@@ -50,9 +50,18 @@ static volatile uint8_t led_shown; /* the red light: lit while this counts down 
 static uint16_t ext_keys(void)
 {
     uint8_t j = z80_inp(0x1f);
+    uint16_t k;
     if (j == 0xff) /* nothing there: the bus floats */
         j = 0;
-    return (((uint16_t)ZXN_READ_REG(NR_EXT_KEYS_1) << 8) | (ZXN_READ_REG(NR_EXT_KEYS_0) & 0x0f)) | (j & 0x1f);
+    k = (((uint16_t)ZXN_READ_REG(NR_EXT_KEYS_1) << 8) | (ZXN_READ_REG(NR_EXT_KEYS_0) & 0x0f)) | (j & 0x1f);
+    if (!(j & 0x10)) { /* the second and third buttons (a Mega Drive pad's C and A) stand for EXTEND and TRUE VIDEO: the heart, and the sort. A plain stick in
+                        * that mode reads its one button as both B and A: with fire down they are not taken. */
+        if (j & 0x20)
+            k |= K_EXTEND;
+        if (j & 0x40)
+            k |= K_TRUE_VIDEO;
+    }
+    return k;
 }
 
 static void keys_take_over(void)
@@ -1608,10 +1617,13 @@ static uint16_t imp_pick(uint16_t first_pos)
 
 /* Realtime state. The interrupt (rt_tick, once per frame) owns scroll_px and the frame's position and
  * reads scroll_to and the targets; the main loop (drawing, the card) writes the latter through publish(). */
-static uint16_t scroll_want;                /* main's own idea of where the grid should be */
-static volatile uint16_t scroll_px, scroll_to;
-static volatile uint16_t drawn[4];          /* which grid row each ring slot holds; NONE16 = none */
-static volatile int16_t tgt_x, tgt_y;       /* the selected cell, in grid coordinates */
+/* (these few are at fixed addresses in the ULA area, zeroed at start with the importer's: main.c has no room for them) */
+#define scroll_want (*(uint16_t *)0x52e6)           /* main's own idea of where the grid should be */
+#define scroll_px (*(volatile uint16_t *)0x52e8)
+#define scroll_to (*(volatile uint16_t *)0x52ea)
+#define drawn ((volatile uint16_t *)0x52de)         /* 4: which grid row each ring slot holds; NONE16 = none */
+#define tgt_x (*(volatile int16_t *)0x52ec)         /* the selected cell, in grid coordinates */
+#define tgt_y (*(volatile int16_t *)0x52ee)
 static volatile uint8_t tgt_show;
 static volatile int16_t frame_vx, frame_vy; /* where the selection frame is now (eased towards the target) */
 static volatile uint16_t frame_lx = 0xffff, frame_ly, frame_lp; /* what the sprites were last placed for */
@@ -2011,7 +2023,7 @@ static void draw_all(void)
 {
     uint16_t r, last;
     uint8_t en = rt_on;
-    memset((void *)drawn, 0xff, sizeof drawn);
+    memset((void *)drawn, 0xff, 8); /* (4 words) */
     scroll_want = 0;
     scroll_target();
     intrinsic_di();
@@ -2584,7 +2596,7 @@ void main(void)
 {
     uint16_t pressed;
     uint8_t c;
-    memset((void *)IMP_VARS, 0, IMP_VARS_LEN); /* the importer's state, in the ULA area */
+    memset((void *)IMP_VARS, 0, IMP_VARS_LEN); /* the importer's state and the scroll's, in the ULA area */
     esx_f_getcwd(home);
     far_init();
     /* Shelf polls; with the ROM's interrupt running, a key press makes it scan the keyboard and
