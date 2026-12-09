@@ -2,3 +2,4 @@ build/
 test/games/
 .DS_Store
 test/big/
+test/__pycache__/

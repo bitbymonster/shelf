@@ -29,7 +29,7 @@ Pillow: `pip install pillow`). `make NET_HOST=... NET_PORT=... NET_DIR=...` buil
 | letters, digits, space | build the filter; each space-separated word must appear in the name shown on the tile (your own name, if you gave one) as a subsequence ("mnr" finds "Manic Miner") |
 | DELETE | remove the last filter character |
 | BREAK | clear the filter; with none, save what is remembered and leave (a soft reset of the Next). The folders are read again, in the background, every time Shelf starts |
-| joystick | directions move, fire launches; the second button (Kempston fire 2, or C on a Mega Drive pad) is EXTEND (favourite), the third (A on a Mega Drive pad, which needs the joystick in Mega Drive mode, NextReg 0x05) is TRUE VIDEO (next sort) |
+| joystick | directions move, fire launches; the second button (Kempston fire 2, or C on a Mega Drive pad) toggles the favourite, the third (A on a Mega Drive pad) switches to the next sort order. |
 | GRAPH | show the next tag: all games, each tag that has games in it, then "none" (the games with no tag, shown once any game is tagged), then all again |
 | CAPS LOCK | get pictures online (below) for the games that have none, or only their loading screen (in the edit screen, use the *Internet lookup* source instead) |
 | EXTEND | toggle the selected game as a favourite: favourites are pinned to the top (red heart badge), then the sort order applies |

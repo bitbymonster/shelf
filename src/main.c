@@ -43,6 +43,8 @@ static volatile uint8_t led_shown; /* the red light: lit while this counts down 
 #define NR_EXT_KEYS_1 0xb1
 #define NR_ULA_CONTROL 0x68
 #define NR68_CANCEL_EXTENDED 0x10
+#define NR_PERIPH_1 0x05 /* joystick 1's mode is bits 7-6 (low) and 3 (high): 101 is a Mega Drive pad on port $1f; 50/60 Hz and the scandoubler are in it too */
+#define joy_orig (*(uint8_t *)0x52f0) /* NextReg 5 as Shelf found it (a fixed address: see IMP_VARS in shelf.h) */
 
 
 /* The extended keys, with the joystick (Kempston, or a Mega Drive pad in its mode) folded in: its
@@ -66,11 +68,14 @@ static uint16_t ext_keys(void)
 
 static void keys_take_over(void)
 {
+    joy_orig = ZXN_READ_REG(NR_PERIPH_1); /* the joystick as a Mega Drive pad: B, C, A and START are bits 4-7 of port $1f; given back before a game */
+    ZXN_WRITE_REG(NR_PERIPH_1, (joy_orig & 0x37) | 0x48);
     ZXN_WRITE_REG(NR_ULA_CONTROL, ZXN_READ_REG(NR_ULA_CONTROL) | NR68_CANCEL_EXTENDED);
 }
 
 static void keys_give_back(void)
 {
+    ZXN_WRITE_REG(NR_PERIPH_1, joy_orig);
     ZXN_WRITE_REG(NR_ULA_CONTROL, ZXN_READ_REG(NR_ULA_CONTROL) & ~NR68_CANCEL_EXTENDED);
 }
 
@@ -151,7 +156,7 @@ static const uint8_t dpgs[2][8] = {{84, 85, 86, 87, 88, 89, 90, 91}, {92, 93, 94
 static uint8_t base_cur = PG_ENT_A, base_nxt = PG_ENT_B;
 static uint8_t dirs_cur = 0, dirs_nxt = 1; /* which set of folder pages */
 static uint16_t cur_count, nxt_count;
-static uint16_t scan_pos;
+#define scan_pos (*(uint16_t *)0x57e6)
 static uint8_t scanning;
 
 static struct entry *ent_ptr(uint8_t base, uint16_t i) /* in the window: use at once */
@@ -233,7 +238,7 @@ static uint32_t entry_key(const char *dir, const char *file)
 }
 
 /* ---- scanning ---- */
-static uint16_t root_art; /* the top art folder (scanned last) */
+#define root_art (*(uint16_t *)0x57e8) /* the top art folder (scanned last) */
 static uint8_t art_last; /* whether it is now its turn */
 static void scan_long(uint16_t n, const char *lfn); /* below */
 static void add_dir(const char *parent, const char *name, uint8_t depth, const char *lfn)
@@ -280,7 +285,7 @@ static void camel_in(char *d, const char *s, uint8_t n)
     camel(d, s, n);
 }
 
-static uint16_t scan_first; /* the first entry of the folder being scanned */
+#define scan_first (*(uint16_t *)0x57ea) /* the first entry of the folder being scanned */
 static void add_entry(uint16_t d, const char *dpath, const char *lfn, const char *sfn)
 {
     size_t n = strlen(lfn) - 4;
@@ -306,7 +311,7 @@ static void add_entry(uint16_t d, const char *dpath, const char *lfn, const char
 #define ART_FLAG 0x8000u /* in an entry's sdate: its picture is in an art folder, not beside it (years past 2087 do not occur) */
 static uint16_t pair_dir = NONE16; /* only entries of this folder; NONE16 = any */
 static uint8_t scan_phase, scan_sl2;
-static uint16_t pair_flag;
+#define pair_flag (*(uint16_t *)0x57ec)
 static void pair_one(uint16_t first)
 {
     char *stem = sbuf;
@@ -1291,7 +1296,7 @@ static uint8_t imp_active, imp_new, imp_nex, imp_sl2;
 #define PG_STASH 56
 #define STASH_NET ART_BYTES
 static uint8_t st_undo, st_net, st_back, st_moved; /* st_moved: the source or file was changed */
-static uint16_t st_stamp[2];
+#define st_stamp ((uint16_t *)0x57da) /* 2 words */
 static uint8_t edit_netpic(void);
 static uint16_t imp_e;
 uint8_t imp_fh = 0xff;
@@ -1625,11 +1630,16 @@ static uint16_t imp_pick(uint16_t first_pos)
 #define tgt_x (*(volatile int16_t *)0x52ec)         /* the selected cell, in grid coordinates */
 #define tgt_y (*(volatile int16_t *)0x52ee)
 static volatile uint8_t tgt_show;
-static volatile int16_t frame_vx, frame_vy; /* where the selection frame is now (eased towards the target) */
-static volatile uint16_t frame_lx = 0xffff, frame_ly, frame_lp; /* what the sprites were last placed for */
+/* (these are at fixed addresses in the ULA attribute area's unused end, $57d0-$57ed: zeroed at start with the rest of $5200-$5aff by video_init) */
+#define frame_vx (*(volatile int16_t *)0x57d0) /* where the selection frame is now (eased towards the target) */
+#define frame_vy (*(volatile int16_t *)0x57d2)
+#define frame_lx (*(volatile uint16_t *)0x57d4) /* what the sprites were last placed for (rt_start sets it to 0xffff) */
+#define frame_ly (*(volatile uint16_t *)0x57d6)
+#define frame_lp (*(volatile uint16_t *)0x57d8)
 static volatile uint8_t rt_on;              /* is the interrupt running? */
 static volatile uint16_t keys_new;          /* extended keys that went down since the main loop last looked */
-static volatile uint8_t chq[8], chq_r, chq_w; /* typed characters */
+#define chq ((volatile uint8_t *)0x57de) /* 8: typed characters */
+static volatile uint8_t chq_r, chq_w;
 static uint8_t frame_ticks, frame_phase;
 extern void isr_start(void);
 extern void isr_stop(void);

@@ -60,12 +60,11 @@ THE KEYS
 --------
 
   Cursors         move around the grid
-  Joystick        directions move, fire starts the game. A
+  Joystick        directions move, fire starts the game. The
                   second button (Kempston fire 2, or C on a
-                  Mega Drive pad) works as EXTEND, and a third
-                  (A on a Mega Drive pad) as TRUE VIDEO. The
-                  third needs the Next's joystick set to the
-                  Mega Drive mode
+                  Mega Drive pad) makes the game a favourite
+                  or not, and the third (A on a Mega Drive
+                  pad) moves to the next sort order.
   ENTER           start the game
   Letters, digits, space
                   search: just start typing. The letters you
