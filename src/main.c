@@ -2192,9 +2192,9 @@ static void launch(void)
     if (art_fh != 0xff)
         esx_f_close(art_fh);
     rt_stop(); /* the ROM's interrupt is about to come back */
+    keys_give_back(); /* before video_done: it wipes the ULA area, where joy_orig is kept */
     far_done();
     video_done();
-    keys_give_back();
     intrinsic_ei();
     if (le.dir)
         esx_f_chdir(dbuf);
@@ -2220,9 +2220,9 @@ static void quit_shelf(void)
     if (art_fh != 0xff)
         esx_f_close(art_fh);
     rt_stop();
+    keys_give_back(); /* before video_done: it wipes the ULA area, where joy_orig is kept */
     far_done();
     video_done();
-    keys_give_back();
     intrinsic_ei();
     ZXN_WRITE_REG(0x02, 1); /* NR 0x02 bit 0: soft reset */
     for (;;)
