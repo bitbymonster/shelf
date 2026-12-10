@@ -19,7 +19,7 @@
  *   92-95, 75-78  folders, set B    the same: the order is the table dpgs in main.c
  *   46      view                    the filtered, sorted list (2K), then the folders' alphabetical ranks (2K), scratch (4K)
  *   44, 45  launch history          records of 11 bytes, 512 to a page (1024 games)
- *   54      launch history hash     2048 slots
+ *   54      launch history hash     2048 slots (4K); the upper 4K: the thumbnail cache's tables (shelf.h, CT_)
  *   47-50   atlas titles            256 per page, 32 bytes each
  *   51      atlas stamps and title hashes
  *   52      atlas hash table
@@ -35,6 +35,8 @@
  *   82      (bank 41) the network overlay (src/ovl3.c, zxnet: assembled for $E000 by CRT_ORG_BANK_41_L); 83 the overlay (src/ovl.c)
  *
  * Nothing is above page 95: a 1 MB Next has 768K for programs, pages 0-95 (the NEX header says so: RAM required = 0).
+ * Pages from 96 up are only borrowed from NextZXOS (IDE_BANK), for the thumbnail cache (src/cache.asm), and given back before
+ * a launch; a 1 MB Next has none to lend.
  */
 #ifndef FAR_H
 #define FAR_H

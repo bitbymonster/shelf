@@ -182,3 +182,180 @@ adv1:
     jr z,adv1
     pop de
     ret
+
+; void ov_tr(uint8_t *d) __z88dk_fastcall: the picture in ART_THUMB ($4000: 36 rows of 72 bytes) to d, by column (72 of 36),
+; which is how Layer 2 holds it.
+PUBLIC _ov_tr
+_ov_tr:
+    ex de,hl
+    ld hl,$4000
+    ld c,72
+tr_col:
+    push hl
+    ld b,36
+tr_row:
+    ld a,(hl)
+    ld (de),a
+    inc de
+    ld a,72
+    add hl,a
+    djnz tr_row
+    pop hl
+    inc hl
+    dec c
+    jr nz,tr_col
+    ret
+
+; void ov_cols(uint8_t *src, uint16_t x, uint16_t y) __z88dk_callee: 72 columns of 36 bytes from src onto Layer 2, the first at
+; (x, y). Layer 2 is paged in at MMU0 a column at a time (32 columns to a page, from page 18: video.h) and the ROM put back.
+PUBLIC _ov_cols
+_ov_cols:
+    pop hl          ; the return address
+    pop de          ; src
+    pop bc          ; x
+    ex (sp),hl      ; L = y
+    ld h,72         ; columns to go
+cols_next:
+    push bc
+    push hl
+    ld a,c          ; the page: 18 + x / 32
+    and $e0
+    or b
+    rlca
+    rlca
+    rlca
+    add a,18
+    nextreg $50,a
+    ld a,c
+    and 31
+    ld h,a          ; HL = (x % 32) * 256 + y
+    ex de,hl
+    ld bc,36
+    ldir
+    ex de,hl        ; DE = the next column of src
+    pop hl
+    pop bc
+    inc bc
+    dec h
+    jr nz,cols_next
+    nextreg $50,$ff
+    ret
+
+; ---- the thumbnail cache's bookkeeping (shelf.h: the tables, in page PG_CACHE_T, reached at $2000 through MMU1; src/cache.asm
+; borrows the pages) ----
+defc PG_CACHE_T = 54
+defc T_REC = $3000   ; CT_REC: atlas record -> slot ($FFFF: none)
+defc T_SLOT = $3800  ; CT_SLOT: slot -> the record it was last given
+defc T_PG = $3c00    ; CT_PG: the pages
+defc T_NPG = $3c80   ; CT_NPG
+defc T_HAND = $3c82  ; CT_HAND: the slot to fill next
+
+; uint8_t *ov_look(uint16_t a) __z88dk_fastcall: atlas record a's copy, with its page at MMU1; 0 if it has none (MMU1 back to ROM).
+PUBLIC _ov_look
+_ov_look:
+    nextreg $51,PG_CACHE_T
+    add hl,hl
+    ld a,h
+    add a,T_REC/256
+    ld h,a
+    ld e,(hl)
+    inc hl
+    ld d,(hl)           ; DE = the slot
+    ld a,d
+    inc a
+    jr nz,slot_addr
+look_none:
+    nextreg $51,$ff
+    ld hl,0
+    ret
+slot_addr:              ; DE = a slot, the tables at MMU1: its page to MMU1, HL = its address
+    ld a,e
+    and 3
+    inc a
+    ld b,a
+    srl d
+    rr e
+    srl d
+    rr e
+    ld hl,T_PG
+    add hl,de
+    ld a,(hl)
+    nextreg $51,a
+    ld hl,$2000-$0a20   ; + (slot % 4) * ART_BYTES
+    ld de,$0a20
+slot_mul:
+    add hl,de
+    djnz slot_mul
+    ret
+
+; uint8_t *ov_claim(uint16_t a) __z88dk_fastcall: the next slot in turn becomes record a's (whatever it held is forgotten), its page
+; at MMU1; 0 if there is no cache (MMU1 back to ROM).
+PUBLIC _ov_claim
+_ov_claim:
+    nextreg $51,PG_CACHE_T
+    ld a,(T_NPG)
+    or a
+    jr z,look_none
+    ld c,a              ; C = pages
+    push hl             ; a
+    ld de,(T_HAND)      ; DE = the slot
+    ld h,d
+    ld l,e
+    inc hl
+    ld a,e
+    and 3
+    cp 2
+    jr nz,claim_hand    ; the next in this page
+    inc hl              ; the next page's first, or back to the start
+    ld b,h
+    ld a,l
+    srl b
+    rra
+    srl b
+    rra
+    cp c
+    jr c,claim_hand
+    ld hl,0
+claim_hand:
+    ld (T_HAND),hl
+    ld h,d              ; the slot's record: a, and the old one (in DE for now)
+    ld l,e
+    add hl,hl
+    ld a,h
+    add a,T_SLOT/256
+    ld h,a
+    pop bc              ; BC = a
+    push de             ; the slot
+    ld e,(hl)
+    ld (hl),c
+    inc hl
+    ld d,(hl)
+    ld (hl),b
+    ex de,hl            ; the old record's entry, if it still names this slot, goes
+    add hl,hl
+    ld a,h
+    add a,T_REC/256
+    ld h,a
+    pop de
+    ld a,(hl)
+    cp e
+    jr nz,claim_rec
+    inc hl
+    ld a,(hl)
+    dec hl
+    cp d
+    jr nz,claim_rec
+    ld (hl),$ff
+    inc hl
+    ld (hl),$ff
+claim_rec:
+    ld h,b              ; a's entry: this slot
+    ld l,c
+    add hl,hl
+    ld a,h
+    add a,T_REC/256
+    ld h,a
+    ld (hl),e
+    inc hl
+    ld (hl),d
+    jr slot_addr

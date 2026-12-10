@@ -10,6 +10,12 @@
 #define TM_COLS 80
 #define TM_ROWS 28
 
+/* Layer 2 starts at 16K bank 9 = 8K pages 18.. . In 320x256 mode it is stored by column:
+ * pixel (x,y) is at byte x*256+y, so a column is a contiguous 256-byte run and 32 columns fill an
+ * 8K page. It is reached by paging into MMU slot 0 ($0000-$1FFF); 0xFF puts the ROM back. */
+#define L2_BANK16 9
+#define L2_PAGE0 (L2_BANK16 * 2)
+
 /* Layer order USL: the tilemap (text) is over the sprites (header/footer bars) over Layer 2 (panels) */
 /* Layer 2 colours. The Layer 2 palette is the identity: index n is the colour RRRGGGBB = n, so a
  * "colour" and its palette index are the same byte, and thumbnails (also RRRGGGBB) and the interface

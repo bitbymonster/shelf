@@ -19,8 +19,8 @@ build/version.h: FORCE | build
 	tools/version.sh $@
 FORCE:
 
-build/shelf.nex: build/version.h src/video.c src/video.h src/font8x8.h src/far.c src/far.h src/ovl.c src/ovl2.c src/ovl2.asm build/ovl3.asm src/shelf.h src/isr.asm src/tiles.asm src/main.c | build
-	$(Z88DK)/bin/zcc $(SHELF_FLAGS) -Ibuild -m src/main.c src/video.c src/far.c src/ovl.c src/ovl2.c src/ovl2.asm build/ovl3.asm src/isr.asm src/tiles.asm -o build/shelf -create-app
+build/shelf.nex: build/version.h src/video.c src/video.h src/font8x8.h src/far.c src/far.h src/ovl.c src/ovl2.c src/ovl2.asm build/ovl3.asm src/shelf.h src/isr.asm src/tiles.asm src/cache.asm src/main.c | build
+	$(Z88DK)/bin/zcc $(SHELF_FLAGS) -Ibuild -m src/main.c src/video.c src/far.c src/ovl.c src/ovl2.c src/ovl2.asm build/ovl3.asm src/cache.asm src/isr.asm src/tiles.asm -o build/shelf -create-app
 
 # ovl3.c (the network code) lives in bank 41's lower half, variables included: sdcc cannot be told that, so its assembly
 # is compiled first and the bss and data sections renamed.

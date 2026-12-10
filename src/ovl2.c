@@ -551,3 +551,29 @@ void ov_sprites_init(void)
     }
     ZXN_WRITE_MMU1(0xff);
 }
+
+/* ---- the thumbnail cache (tables: shelf.h; the bookkeeping is in ovl2.asm) ----
+ * A picture shown once is kept in a borrowed page, turned into Layer 2's column order, so showing it again needs no card read
+ * and is 72 straight copies. A 1 MB Next lends no pages, and every picture is read from the card as before. */
+uint8_t *ov_look(uint16_t a) __z88dk_fastcall;  /* ovl2.asm: picture a's copy, its page at MMU1; 0 if it has none (MMU1: ROM) */
+uint8_t *ov_claim(uint16_t a) __z88dk_fastcall; /* ovl2.asm: the next slot, now a's; 0 if there is no cache */
+void ov_tr(uint8_t *d) __z88dk_fastcall;        /* ovl2.asm: ART_THUMB to d, by column */
+void ov_cols(uint8_t *src, uint16_t x, uint16_t y) __z88dk_callee; /* ovl2.asm: that onto Layer 2 */
+
+uint8_t ov_thumb(uint16_t a, uint16_t x, uint8_t y)
+{
+    uint8_t *d = ov_look(a);
+    if (!d) {
+        esx_f_seek(art_fh, ART_DATA_OFF + (uint32_t)a * ART_BYTES, ESX_SEEK_SET);
+        if (esx_f_read(art_fh, ART_THUMB, ART_BYTES) != ART_BYTES)
+            return 0;
+        if (!(d = ov_claim(a))) {
+            l2_blit_rows(x, y, ART_W, ART_H, ART_THUMB);
+            return 1;
+        }
+        ov_tr(d);
+    }
+    ov_cols(d, x, y);
+    ZXN_WRITE_MMU1(ROM);
+    return 1;
+}

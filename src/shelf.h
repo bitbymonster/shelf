@@ -158,6 +158,19 @@ uint8_t art_put(uint16_t e);       /* store ART_THUMB as game e's picture in the
 uint16_t ov_net(uint8_t base, uint16_t listed, const char *home); /* ovl3.c: the get-art pass, for the games ov_collect listed */
 uint16_t ov_collect(uint8_t base, uint16_t count, uint16_t only); /* ovl2.c: list the games that want a picture (at MMU0); how many */
 
+/* The thumbnail cache (ovl2.c): 8K pages borrowed from NextZXOS, three pictures each, already in Layer 2's column order. A slot
+ * is a page's number in the list times 4, plus 0-2. Its tables are in the upper half of page PG_CACHE_T (the launch history's
+ * hash table has the lower), reached at $2000 (MMU1) from the overlay. */
+#define PG_CACHE_T 54
+#define CT_REC 0x1000  /* ART_MAX words: atlas record -> its slot, NONE16 = not cached */
+#define CT_SLOT 0x1800 /* 512 words: slot -> the atlas record it was last given (0 at first) */
+#define CT_PG 0x1c00   /* CACHE_PAGES bytes: the pages */
+#define CT_NPG 0x1c80  /* how many */
+#define CT_HAND 0x1c82 /* the slot to fill next (word) */
+#define CACHE_PAGES 128
+void ov_cache(uint8_t on) __z88dk_fastcall; /* cache.asm: borrow the pages (on), or give them back; only while the system variables are in place */
+uint8_t ov_thumb(uint16_t a, uint16_t x, uint8_t y); /* ovl2.c: atlas picture a onto Layer 2 at (x, y); 0 if it could not be read */
+
 /* the list the get-art pass works from: page 79 mapped at $0000, 8 bytes each from $0020 */
 #define PG_LIST 79
 #define PG_ART_S 51 /* the atlas's stamps (far.h) */

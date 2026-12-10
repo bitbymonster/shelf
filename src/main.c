@@ -1308,6 +1308,11 @@ static void imp_abort(void)
         esx_f_close(imp_fh);
     imp_fh = 0xff;
     imp_active = 0;
+    /* every write of a picture to the atlas ends here: the cache's copy goes. (Through MMU1: imp_fail calls this from the
+     * overlay, which is in the window.) */
+    ZXN_WRITE_MMU1(PG_CACHE_T);
+    ((uint16_t *)(0x2000 + CT_REC))[imp_rec] = NONE16;
+    ZXN_WRITE_MMU1(0xff);
 }
 
 /* (a preview that fails says nothing about the thumbnail) */
@@ -1776,10 +1781,8 @@ static void art_pump(void)
             e = view_at(i);
             a = ent_ptr(base_cur, e)->art;
             if (a != NONE16 && !(ent_ptr(base_cur, e)->spare & SP_NOPIC) && !BIT_GET(art_done, e)) {
-                esx_f_seek(art_fh, ART_DATA_OFF + (uint32_t)a * ART_BYTES, ESX_SEEK_SET);
-                if (esx_f_read(art_fh, ART_THUMB, ART_BYTES) == ART_BYTES)
-                    l2_blit_rows((i % GRID_COLS) * CELL_W + 4, (r & 3) * CELL_H + 4, ART_W, ART_H, ART_THUMB);
-                else if (!BIT_GET(imp_bad, e)) { /* the picture is not all there: never show what the buffer held last */
+                far_map(PG_OVL2); /* from the cache, or the card */
+                if (!ov_thumb(a, (i % GRID_COLS) * CELL_W + 4, (r & 3) * CELL_H + 4) && !BIT_GET(imp_bad, e)) { /* the picture is not all there: never show what the buffer held last */
                     BIT_SET(imp_redo, e);
                     imp_idle = 0;
                 }
@@ -2175,6 +2178,13 @@ static uint8_t finish_scan(void) /* 1 if the list changed (the screen needs draw
     return 1;
 }
 
+/* The thumbnail cache's pages (src/cache.asm). Not given back on quit: the reset that follows frees them. */
+static void cache_on(uint8_t on)
+{
+    far_map(PG_NET);
+    ov_cache(on);
+}
+
 static void launch(void)
 {
     char *cmd = cmdbuf;
@@ -2195,6 +2205,7 @@ static void launch(void)
     keys_give_back(); /* before video_done: it wipes the ULA area, where joy_orig is kept */
     far_done();
     video_done();
+    cache_on(0); /* the system variables are back */
     intrinsic_ei();
     if (le.dir)
         esx_f_chdir(dbuf);
@@ -2204,6 +2215,7 @@ static void launch(void)
     esx_m_execcmd(cmd); /* does not return on success */
     go_home();
     intrinsic_di();
+    cache_on(1);
     video_init();
     keys_take_over();
     art_open(); /* it was closed for the handover */
@@ -2613,6 +2625,7 @@ void main(void)
      * write to system variables as if BASIC were running (and in JNext ends up at the BASIC
      * prompt). Interrupts go back on before anything is launched. */
     intrinsic_di();
+    cache_on(1); /* before rt_start covers the system variables */
     video_init(); /* also puts the CPU at 28 MHz: loading and sorting a big library is work */
     keys_take_over();
     scan_begin();

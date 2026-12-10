@@ -42,11 +42,7 @@
 #define NR_L2_XSCROLL_MSB 0x71
 #define ZXN_READ_REG_VAR(r) (z80_outp(0x243b, (r)), z80_inp(0x253b))
 
-/* Layer 2 starts at 16K bank 9 = 8K pages 18.. . In 320x256 mode it is stored by column:
- * pixel (x,y) is at byte x*256+y, so a column is a contiguous 256-byte run and 32 columns fill an
- * 8K page. It is reached by paging into MMU slot 0 ($0000-$1FFF); 0xFF puts the ROM back. */
-#define L2_BANK16 9
-#define L2_PAGE0 (L2_BANK16 * 2)
+/* (Layer 2's place: L2_BANK16 and L2_PAGE0 in video.h) */
 
 /* Tilemap: map of 80x32 cells of (tile, attribute) at $6000 (5 KB), 96 4bpp tiles at $7400 (3 KB). Both
  * sit in bank 5 above the ULA screen and the system variables, which stay untouched. */
