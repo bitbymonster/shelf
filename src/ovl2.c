@@ -562,8 +562,8 @@ void ov_cols(uint8_t *src, uint16_t x, uint16_t y) __z88dk_callee; /* ovl2.asm: 
 
 uint8_t ov_thumb(uint16_t a, uint16_t x, uint8_t y)
 {
-    uint8_t *d = ov_look(a);
-    if (!d) {
+    uint8_t *d;
+    if (!(d = ov_look(a))) {
         esx_f_seek(art_fh, ART_DATA_OFF + (uint32_t)a * ART_BYTES, ESX_SEEK_SET);
         if (esx_f_read(art_fh, ART_THUMB, ART_BYTES) != ART_BYTES)
             return 0;
@@ -572,8 +572,15 @@ uint8_t ov_thumb(uint16_t a, uint16_t x, uint8_t y)
             return 1;
         }
         ov_tr(d);
-    }
+        if (y == 0xff)
+            goto done;
+    } else if (y == 0xff)
+        goto none;
     ov_cols(d, x, y);
+done:
     ZXN_WRITE_MMU1(ROM);
     return 1;
+none:
+    ZXN_WRITE_MMU1(ROM);
+    return 0;
 }

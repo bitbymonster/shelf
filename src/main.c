@@ -153,7 +153,7 @@ typedef char assert_skey_size[sizeof(struct skey) == 41 ? 1 : -1];
 #define LONG_SHOW 60 /* columns of a long path kept: what the footer has room for */
 static const uint8_t dpgs[2][8] = {{84, 85, 86, 87, 88, 89, 90, 91}, {92, 93, 94, 95, 75, 76, 77, 78}};
 
-static uint8_t base_cur = PG_ENT_A, base_nxt = PG_ENT_B;
+uint8_t base_cur = PG_ENT_A, base_nxt = PG_ENT_B;
 static uint8_t dirs_cur = 0, dirs_nxt = 1; /* which set of folder pages */
 static uint16_t cur_count, nxt_count;
 #define scan_pos (*(uint16_t *)0x57e6)
@@ -1012,7 +1012,7 @@ static void art_create(void)
 #define KEY_ORD 4096
 #define KEY_TMP 6144
 #define IDX_VIEW 0     /* in page PG_IDX */
-static uint16_t view_count;
+uint16_t view_count; /* (these two are read by src/pick.c too) */
 static uint8_t flen;
 
 static uint16_t *idx_arr(uint8_t page, uint16_t off) /* in the window */
@@ -1767,30 +1767,32 @@ static void pump_rows(void)
         rows_for(next_px(px, to));
 }
 
-/* One thumbnail per call: the first visible tile that has a picture and does not show it yet. */
-static void art_pump(void)
+/* One thumbnail per call: the first visible tile that has a picture and does not show it yet. 1 if one was drawn
+ * (there may be more: the folder scan waits for them). With none left to draw, one picture from the rows around the
+ * screen is read into the memory cache instead, so scrolling finds it there. src/pick.c finds them. */
+static uint8_t art_pump(void)
 {
-    uint16_t r, last, i, e, a;
+    uint16_t i, e, a;
+    uint8_t ahead, got;
     if (art_fh == 0xff)
-        return;
-    last = (scroll_px + VIEW_H - 1) / CELL_H;
-    for (r = scroll_px / CELL_H; r <= last; r++) {
-        if (drawn[r & 3] != r)
+        return 0;
+    for (ahead = 0; ahead < 2; ahead++) {
+        far_map(PG_PICK);
+        if ((i = ov_pick(ahead)) == NONE16)
             continue;
-        for (i = r * GRID_COLS; i < r * GRID_COLS + GRID_COLS && i < view_count; i++) {
-            e = view_at(i);
-            a = ent_ptr(base_cur, e)->art;
-            if (a != NONE16 && !(ent_ptr(base_cur, e)->spare & SP_NOPIC) && !BIT_GET(art_done, e)) {
-                far_map(PG_OVL2); /* from the cache, or the card */
-                if (!ov_thumb(a, (i % GRID_COLS) * CELL_W + 4, (r & 3) * CELL_H + 4) && !BIT_GET(imp_bad, e)) { /* the picture is not all there: never show what the buffer held last */
-                    BIT_SET(imp_redo, e);
-                    imp_idle = 0;
-                }
-                BIT_SET(art_done, e);
-                return;
-            }
+        e = view_at(i);
+        a = ent_ptr(base_cur, e)->art;
+        far_map(PG_OVL2); /* from the cache, or the card */
+        got = ov_thumb(a, (i % GRID_COLS) * CELL_W + 4, ahead ? 0xff : ((i / GRID_COLS) & 3) * CELL_H + 4);
+        if (ahead)
+            return 0;
+        if (!got && !BIT_GET(imp_bad, e)) { /* the picture is not all there: never show what the buffer held last */
+            BIT_SET(imp_redo, e);
+            imp_idle = 0;
         }
+        return 1;
     }
+    return 0;
 }
 
 static void redraw_tile(uint16_t i)
@@ -2617,7 +2619,7 @@ static void refresh_view(uint8_t resort)
 void main(void)
 {
     uint16_t pressed;
-    uint8_t c;
+    uint8_t c, more = 0;
     memset((void *)IMP_VARS, 0, IMP_VARS_LEN); /* the importer's state and the scroll's, in the ULA area */
     esx_f_getcwd(home);
     far_init();
@@ -2642,7 +2644,7 @@ void main(void)
     rebuild_view(NONE16, 1);
     draw_all();   /* ...while the real directory is read behind it */
     for (;;) {
-        if (scanning) {
+        if (scanning && !more) { /* the pictures on screen come first: they are what is being waited for */
             scan_step();
             if (!scanning) {
                 if (finish_scan())
@@ -2705,10 +2707,11 @@ void main(void)
         if ((pressed & K_FIRE) && view_count)
             launch_selected();
         pump_rows();
+        more = 0;
         if (edit_on)
             edit_pump();
         else
-            art_pump();
+            more = art_pump();
         imp_work();
         while ((c = take_char()) != 0) { /* typing: letters and digits build the filter, ENTER launches */
             if (edit_on)

@@ -31,7 +31,8 @@
  *   56      the edit dialog's two pictures kept aside while it is open: the game's own as it was, and the server's (main.c, st_undo)
  *   55      the network pass's receive buffer (src/ovl3.c; mapped at $2000, with zxnet's text buffers above it)
  *   79      its list of games that want a picture (mapped at $0000)
- *   80      (bank 40) tile patterns, loaded from the NEX file, copied to bank 5 at start-up; 81 the importer (src/ovl2.c)
+ *   80      (bank 40) tile patterns, loaded from the NEX file, copied to bank 5 at start-up, then src/pick.c (assembled for
+ *           $E000 by CRT_ORG_BANK_40_L); 81 the importer (src/ovl2.c)
  *   82      (bank 41) the network overlay (src/ovl3.c, zxnet: assembled for $E000 by CRT_ORG_BANK_41_L); 83 the overlay (src/ovl.c)
  *
  * Nothing is above page 95: a 1 MB Next has 768K for programs, pages 0-95 (the NEX header says so: RAM required = 0).
@@ -59,6 +60,7 @@
 #define PG_CUSR 59 /* 59-73: the customisation records, 73 to a page */
 #define PG_CUSH 74 /* their hash table */
 #define PG_PICS 58
+#define PG_PICK 80 /* src/pick.c, after the tile patterns */
 
 /* Always writes the register: an esxDOS call is not trusted to leave MMU7 alone, and an OUT is cheap. */
 void far_map(uint8_t p) __z88dk_fastcall;

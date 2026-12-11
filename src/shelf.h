@@ -168,8 +168,11 @@ uint16_t ov_collect(uint8_t base, uint16_t count, uint16_t only); /* ovl2.c: lis
 #define CT_NPG 0x1c80  /* how many */
 #define CT_HAND 0x1c82 /* the slot to fill next (word) */
 #define CACHE_PAGES 128
+#define AHEAD 2        /* pick.c: rows above and below the screen read into the cache while nothing else is wanted... */
+#define AHEAD_PAGES 12 /* ...only with this many pages (36 pictures) for them: the 7 rows of 4 then all fit */
 void ov_cache(uint8_t on) __z88dk_fastcall; /* cache.asm: borrow the pages (on), or give them back; only while the system variables are in place */
-uint8_t ov_thumb(uint16_t a, uint16_t x, uint8_t y); /* ovl2.c: atlas picture a onto Layer 2 at (x, y); 0 if it could not be read */
+uint16_t ov_pick(uint8_t ahead) __z88dk_fastcall; /* pick.c: the next picture art_pump wants (page PG_PICK) */
+uint8_t ov_thumb(uint16_t a, uint16_t x, uint8_t y); /* ovl2.c: atlas picture a onto Layer 2 at (x, y); 0 if it could not be read. y = 0xff: only into the cache, 1 if it was read */
 
 /* the list the get-art pass works from: page 79 mapped at $0000, 8 bytes each from $0020 */
 #define PG_LIST 79
