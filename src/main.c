@@ -267,8 +267,9 @@ static void add_dir(const char *parent, const char *name, uint8_t depth, const c
 
 /* A file name's stem as a title: "ManicMiner" becomes "Manic Miner" (a space before an upper case letter that
  * follows a lower case one, or ends a run of capitals: "HTMLPage" is "HTML Page"). A name that has spaces
- * already is left alone. The pictures' names go through it too, so "ManicMiner.bmp" still finds its game. */
-void camel(char *d, const char *s, uint8_t n); /* ovl.c */
+ * already is left alone. "manic_miner" (snake case, no spaces) becomes "Manic Miner": underscores are spaces and each word
+ * gets a capital. The pictures' names go through it too, so "ManicMiner.bmp" still finds its game. */
+void camel(char *d, const char *s, uint8_t n); /* pick.c */
 uint8_t imp_open_nex(uint32_t *off);
 uint8_t imp_open_bmp(uint32_t *offp);
 uint8_t imp_open_sl2(uint32_t *offp);
@@ -281,7 +282,7 @@ void grp_next(void);
 void grp_account(uint8_t keep);
 static void camel_in(char *d, const char *s, uint8_t n)
 {
-    far_map(PG_OVL);
+    far_map(PG_PICK);
     camel(d, s, n);
 }
 

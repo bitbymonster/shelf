@@ -34,8 +34,9 @@ SHOW UP AUTOMATICALLY?
 ---------------------------------------------
 
 The name: Shelf shows your NEX's file name, with CamelCase split
-into words. ManicMiner.nex appears as "Manic Miner". If the name
-already has spaces in it, it's shown as it is.
+into words and snake_case turned into capitalised words.
+ManicMiner.nex and manic_miner.nex both appear as "Manic Miner".
+If the name already has spaces in it, it's shown as it is.
 
 The picture: any one of these will do.
 

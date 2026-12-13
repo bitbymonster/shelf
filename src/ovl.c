@@ -15,20 +15,6 @@
 
 #define UP(c) ((c) >= 'A' && (c) <= 'Z')
 #define LOW(c) ((c) >= 'a' && (c) <= 'z')
-void camel(char *d, const char *s, uint8_t n)
-{
-    uint8_t i, o = 0, sp = 0;
-    for (i = 0; i < n; i++)
-        sp |= s[i] == ' ';
-    for (i = 0; i < n && o < LFN_SHOW; i++) {
-        if (!sp && i && UP(s[i]) && (LOW(s[i - 1]) || (UP(s[i - 1]) && LOW(s[i + 1]))))
-            d[o++] = ' ';
-        if (o < LFN_SHOW)
-            d[o++] = s[i];
-    }
-    d[o] = 0;
-}
-
 #define DLG_W 224
 #define DLG_H 176
 #define DLG_COL (DLG_X / 4)
