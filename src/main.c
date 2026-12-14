@@ -1894,7 +1894,7 @@ static uint8_t scan_key(void)
     return 0;
 }
 
-/* Sound effects: short quiet blips on AY channel A, one step a frame from the interrupt. Each effect is a list of
+/* Sound effects: short quiet blips on AY channel B (the centre one), one step a frame from the interrupt. Each effect is a list of
  * (tone period, volume) steps ending in period 0; snd_p is the next step to play, 0 = silent. */
 #define FX_MOVE 1
 #define FX_TYPE 6
@@ -1954,11 +1954,11 @@ void rt_tick(void)
     }
     if (snd_p) {
         if (snd_data[snd_p]) {
-            ay(0, snd_data[snd_p]);
-            ay(8, snd_data[snd_p + 1]);
+            ay(2, snd_data[snd_p]);
+            ay(9, snd_data[snd_p + 1]);
             snd_p += 2;
         } else {
-            ay(8, 0);
+            ay(9, 0);
             snd_p = 0;
         }
     }
@@ -2017,9 +2017,9 @@ static void rt_start(void)
     keys_last = ext_keys();
     keys_new = 0;
     rt_on = 1;
-    ay(7, 0x3e); /* the mixer: tone on channel A only */
-    ay(1, 0);
-    ay(8, 0);
+    ay(7, 0x3d); /* the mixer: tone on channel B only */
+    ay(3, 0);
+    ay(9, 0);
     far_map(PG_CUS); /* the interrupt's vector table overwrites system variables ($5b00-$5c5f): keep them, and put them back */
     memcpy(FAR_WIN + SAVE_SYS, (void *)0x5b00, 0x160);
     isr_start();
@@ -2028,7 +2028,7 @@ static void rt_start(void)
 static void rt_stop(void)
 {
     isr_stop();
-    ay(8, 0);
+    ay(9, 0);
     ay(7, 0x3f);
     rt_on = 0;
     far_map(PG_CUS);
