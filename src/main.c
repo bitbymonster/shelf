@@ -275,7 +275,7 @@ uint8_t imp_open_bmp(uint32_t *offp);
 uint8_t imp_open_sl2(uint32_t *offp);
 uint8_t imp_step(void);
 void dlg_rect(void);
-void ov_bars(void);
+void ov_bars(uint8_t foot);
 uint8_t ov_matches(const char *f, const char *title);
 void ov_data_dir(const char *dir, char *buf);
 void grp_next(void);
@@ -1820,7 +1820,7 @@ static char *put_date(char *p, uint16_t d)
 /* What the header and footer show (src/ovl.c makes the text: the program has no room). Filled in here, where the
  * window is ours, then handed over. */
 
-static void draw_bars(void)
+static void bars_draw(uint8_t foot)
 {
     struct entry *e = &be;
     struct rec *r;
@@ -1841,7 +1841,12 @@ static void draw_bars(void)
         bars.count = e->count;
     }
     far_map(PG_OVL);
-    ov_bars();
+    ov_bars(foot);
+}
+
+static void draw_bars(void)
+{
+    bars_draw(0);
 }
 
 /* Scroll so that the selected row is in view (publish() hands the result to the interrupt). */
@@ -2065,7 +2070,7 @@ static void move_sel(uint16_t to)
     redraw_tile(to);
     scroll_target();
     publish();
-    draw_bars();
+    bars_draw(1); /* the footer is the selected game's; the header is not */
 }
 
 /* Is the rescan (nxt) the same as what is shown (cur)? Only what the scan itself fills in is compared. */

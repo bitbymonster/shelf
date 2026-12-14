@@ -499,40 +499,43 @@ static uint8_t sane_date(uint16_t d, uint8_t min_y)
     return (d >> 9) >= min_y && (d >> 9) < 120 && m >= 1 && m <= 12 && (d & 31) >= 1;
 }
 
-void ov_bars(void)
+/* The header and footer text; foot: only the footer (a move of the selection changes nothing above it). */
+void ov_bars(uint8_t foot)
 {
     char buf[48], *p;
     uint8_t n;
     tm_target(1);
-    tm_clear_rect(0, 0, TM_COLS, 4);
-    strcpy(buf, "sort: ");
-    strcat(buf, bars.sortname);
-    if (bars.rev)
-        strcat(buf, " (reversed)");
-    tm_text(14, 0, buf, T_BAR, 36);
-    grp_label(buf); /* the group shown (GRAPH changes it) */
-    tm_text(47, 0, buf, grp_f ? T_HILITE : T_DIM, 28);
-    strcpy(buf, "find: ");
-    strcat(buf, bars.filter);
-    strcat(buf, "_");
-    tm_text(14, 1, buf, T_WHITE, 33); /* (the logo, a sprite, is at the left of the first two lines) */
-    if (!bars.flen)
-        tm_text(20, 1, "(type to search)", T_FAINT, 16); /* over the cursor: the first letter typed replaces it */
-    p = buf;
-    if (bars.flen || grp_f) {
-        p = ov_put_num(p, bars.view_count);
-        strcpy(p, " of ");
-        p += 4;
+    tm_clear_rect(0, foot ? 3 : 0, TM_COLS, foot ? 1 : 4);
+    if (!foot) {
+        strcpy(buf, "sort: ");
+        strcat(buf, bars.sortname);
+        if (bars.rev)
+            strcat(buf, " (reversed)");
+        tm_text(14, 0, buf, T_BAR, 36);
+        grp_label(buf); /* the group shown (GRAPH changes it) */
+        tm_text(47, 0, buf, grp_f ? T_HILITE : T_DIM, 28);
+        strcpy(buf, "find: ");
+        strcat(buf, bars.filter);
+        strcat(buf, "_");
+        tm_text(14, 1, buf, T_WHITE, 33); /* (the logo, a sprite, is at the left of the first two lines) */
+        if (!bars.flen)
+            tm_text(20, 1, "(type to search)", T_FAINT, 16); /* over the cursor: the first letter typed replaces it */
+        p = buf;
+        if (bars.flen || grp_f) {
+            p = ov_put_num(p, bars.view_count);
+            strcpy(p, " of ");
+            p += 4;
+        }
+        p = ov_put_num(p, bars.cur_count);
+        strcpy(p, " items");
+        tm_text(47, 1, buf, T_BAR, 17);
+        if (bars.busy == 1)
+            tm_text(64, 1, "scanning...", T_BAR, 11);
+        else if (bars.busy)
+            tm_text(64, 1, "importing art...", T_BAR, 16);
+        tm_text(0, 2, BUILD_LABEL, T_DIM, 12); /* which build this is, under the logo */
+        tm_text(14, 2, "EXTEND heart   CAPSLOCK lookup   GRAPH tags   EDIT   TRUE/INV sort", T_DIM, 66);
     }
-    p = ov_put_num(p, bars.cur_count);
-    strcpy(p, " items");
-    tm_text(47, 1, buf, T_BAR, 17);
-    if (bars.busy == 1)
-        tm_text(64, 1, "scanning...", T_BAR, 11);
-    else if (bars.busy)
-        tm_text(64, 1, "importing art...", T_BAR, 16);
-    tm_text(0, 2, BUILD_LABEL, T_DIM, 12); /* which build this is, under the logo */
-    tm_text(14, 2, "EXTEND heart   CAPSLOCK lookup   GRAPH tags   EDIT   TRUE/INV sort", T_DIM, 66);
     /* the footer: where the selected game is, and how often it was played */
     if (bars.has) {
         tm_text(0, 3, bars.dir[0] ? bars.dir : ".", T_BAR, 44);
