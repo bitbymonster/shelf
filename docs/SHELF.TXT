@@ -52,6 +52,14 @@ The picture: any one of these will do.
     NEX file name, ignoring capitals, spaces and punctuation, so
     ManicMiner, manic_miner and "Manic Miner" are all the same.
 
+A game that has none of these borrows the picture of another
+version of itself: a name that differs only in digits at the
+end, so "Game 1.2" and "Game 1.3" (or "Game_v13") share one. When
+a new version replaces the old one, the new one takes over its
+picture. A .BMP, or the internet lookup, replaces a borrowed
+picture. (Sequels such as "Game 2" count as versions too; give
+them a picture of their own.)
+
 Shelf shows pictures at 72 x 36 pixels (twice as wide as tall),
 so a title card or a recognisable scene works best. A
 publisher's logo makes a poor picture.

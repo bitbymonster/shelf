@@ -155,7 +155,8 @@ static const uint8_t dpgs[2][8] = {{84, 85, 86, 87, 88, 89, 90, 91}, {92, 93, 94
 
 uint8_t base_cur = PG_ENT_A, base_nxt = PG_ENT_B;
 static uint8_t dirs_cur = 0, dirs_nxt = 1; /* which set of folder pages */
-static uint16_t cur_count, nxt_count;
+uint16_t cur_count; /* (read by src/pick.c too) */
+static uint16_t nxt_count;
 #define scan_pos (*(uint16_t *)0x57e6)
 static uint8_t scanning;
 
@@ -1383,6 +1384,7 @@ static uint8_t find_pic(char *out)
     return 0;
 }
 
+static uint8_t art_store(uint16_t e, uint16_t s0, uint16_t s1);
 static uint8_t imp_start(uint16_t e, uint8_t pv)
 {
     char *path = pbuf;
@@ -1431,6 +1433,12 @@ static uint8_t imp_start(uint16_t e, uint8_t pv)
     imp_cols = 0; /* (a 320x256 .sl2 is stored a column at a time) */
     if (!(imp_nex ? imp_open_nex(&off) : imp_sl2 ? imp_open_sl2(&off) : imp_open_bmp(&off))) {
         imp_fail();
+        if (imp_nex && !pv && imp_ent.art == NONE16) { /* nothing of its own: the picture of another version of the game (src/pick.c), kept like a loading
+                                                         * screen's, with a zero stamp: a .bmp, or the server's picture, replaces it */
+            far_map(PG_PICK);
+            if (ov_borrow(e))
+                art_store(e, 0, 0);
+        }
         return 0;
     }
     imp_ow = pv ? PV_W : ART_W;
@@ -1553,9 +1561,9 @@ static void imp_finish(void)
 
 /* The network pass (ovl3.c) has a picture for game e in ART_THUMB: straight into the atlas, no .bmp (the record of a loading
  * screen is replaced). Called from the overlay in the window, so MMU7 is put back. 1 if it was stored. */
-uint8_t art_put(uint16_t e)
+static uint8_t art_store(uint16_t e, uint16_t s0, uint16_t s1)
 {
-    uint8_t w = ZXN_READ_REG(NR_MMU7), ok = 0;
+    uint8_t ok = 0;
     uint16_t n;
     if (imp_active)
         imp_abort();
@@ -1565,8 +1573,8 @@ uint8_t art_put(uint16_t e)
     imp_new = imp_ent.art == NONE16; /* a loading screen's record is replaced in place */
     n = imp_new ? art_count : imp_ent.art;
     if (art_fh != 0xff && n < ART_MAX) {
-        imp_ent.stime = st_back ? st_stamp[0] : 0xffff; /* the stamp that says "from the server": it stays until a .bmp turns up */
-        imp_ent.sdate = st_back ? st_stamp[1] : 0xffff;
+        imp_ent.stime = s0;
+        imp_ent.sdate = s1;
         imp_e = e;
         imp_pv = 0;
         imp_rec = n;
@@ -1577,6 +1585,13 @@ uint8_t art_put(uint16_t e)
         if (ok)
             imp_finish();
     }
+    return ok;
+}
+
+uint8_t art_put(uint16_t e)
+{
+    uint8_t w = ZXN_READ_REG(NR_MMU7), ok;
+    ok = art_store(e, st_back ? st_stamp[0] : 0xffff, st_back ? st_stamp[1] : 0xffff); /* the stamp that says "from the server": it stays until a .bmp turns up */
     far_map(w);
     return ok;
 }
@@ -2112,13 +2127,15 @@ static uint8_t move_one(uint16_t i, uint16_t j)
     ent_get(base_nxt, j, &be);
     ka = te.key;
     kb = be.key;
-    if (!find_rec(kb) && (r = find_rec(ka)) != 0) {
-        r->key = kb;
-        m = 1;
-    }
-    if (!cus_find(kb) && (c = cus_find(ka)) != 0) {
-        c->key = kb;
-        m |= 2;
+    if (!strcasecmp(te.title, be.title)) { /* the same title: its history and customisations go on too (a new version gets only the picture) */
+        if (!find_rec(kb) && (r = find_rec(ka)) != 0) {
+            r->key = kb;
+            m = 1;
+        }
+        if (!cus_find(kb) && (c = cus_find(ka)) != 0) {
+            c->key = kb;
+            m |= 2;
+        }
     }
     memset(tbuf, 0, ART_TITLE);
     art_key(&te, sbuf);
@@ -2148,7 +2165,7 @@ static uint8_t finish_scan(void) /* 1 if the list changed (the screen needs draw
         key = ent_ptr(base_cur, view_at(selected))->key;
     imp_abort(); /* it indexes into cur */
     if (cur_count && nxt_count) { /* a game moved to another folder keeps its history, customisations and picture */
-        for (i = 0, o = 0; (far_map(PG_OVL), i = ov_moved(base_cur, cur_count, base_nxt, nxt_count, i, &keep)) != NONE16; i++)
+        for (i = 0, o = 0; (far_map(PG_PICK), i = ov_moved(base_cur, cur_count, base_nxt, nxt_count, i, &keep)) != NONE16; i++)
             o |= move_one(i, keep);
         keep = NONE16;
         if (o & 1) {

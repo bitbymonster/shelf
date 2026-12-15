@@ -269,5 +269,52 @@ class MovedGame(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+@unittest.skipUnless(os.path.exists(JNEXT) and os.path.exists(NEX), "needs JNext and build/shelf.nex")
+class GameVersions(unittest.TestCase):
+    """File names that differ only in digits at the end are versions of one game: they share a picture."""
+
+    def card(self, tmp, names):
+        root = os.path.join(tmp, "sd")
+        os.makedirs(os.path.join(root, "shelf.d"))
+        for n in names:
+            with open(os.path.join(root, n + ".nex"), "wb") as f:
+                f.write(tiny_nex())
+        with open(os.path.join(root, "Zeta_1.bmp"), "wb") as f:
+            f.write(tiny_bmp())
+        return root
+
+    def pictures(self, root):
+        art = open(os.path.join(root, "shelf.d", "shelf.art"), "rb").read()
+        n = struct.unpack_from("<H", art, 4)[0]
+        off = 8 + 1024 * 32 + 1024 * 4
+        return {art[8 + i * 32:8 + i * 32 + 32].split(b"\0")[0][:-5]: art[off + i * 2592:off + (i + 1) * 2592] for i in range(n)}
+
+    def test_a_game_without_a_picture_borrows_another_versions(self):
+        tmp = tempfile.mkdtemp(prefix="shelf-ver-")
+        try:
+            root = self.card(tmp, ["Zeta_1", "Zeta_2", "Other"])
+            run_shelf(root)
+            pics = self.pictures(root)
+            self.assertEqual(sorted(pics), [b"Zeta 1", b"Zeta 2"])  # (Other has no relative: nothing)
+            self.assertEqual(pics[b"Zeta 1"], pics[b"Zeta 2"])
+            self.assertNotEqual(pics[b"Zeta 1"], bytes(2592))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_a_new_version_that_replaced_the_old_one_takes_its_picture(self):
+        tmp = tempfile.mkdtemp(prefix="shelf-ver-")
+        try:
+            root = self.card(tmp, ["Zeta_1"])
+            run_shelf(root)
+            before = self.pictures(root)
+            os.remove(os.path.join(root, "Zeta_1.nex"))
+            with open(os.path.join(root, "Zeta_2.nex"), "wb") as f:
+                f.write(tiny_nex())
+            run_shelf(root)
+            self.assertEqual(self.pictures(root), {b"Zeta 2": before[b"Zeta 1"]})  # renamed, not added
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()
