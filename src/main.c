@@ -2127,15 +2127,13 @@ static uint8_t move_one(uint16_t i, uint16_t j)
     ent_get(base_nxt, j, &be);
     ka = te.key;
     kb = be.key;
-    if (!strcasecmp(te.title, be.title)) { /* the same title: its history and customisations go on too (a new version gets only the picture) */
-        if (!find_rec(kb) && (r = find_rec(ka)) != 0) {
-            r->key = kb;
-            m = 1;
-        }
-        if (!cus_find(kb) && (c = cus_find(ka)) != 0) {
-            c->key = kb;
-            m |= 2;
-        }
+    if (!find_rec(kb) && (r = find_rec(ka)) != 0) {
+        r->key = kb;
+        m = 1;
+    }
+    if (!cus_find(kb) && (c = cus_find(ka)) != 0) {
+        c->key = kb;
+        m |= 2;
     }
     memset(tbuf, 0, ART_TITLE);
     art_key(&te, sbuf);

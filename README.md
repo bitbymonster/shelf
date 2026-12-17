@@ -69,7 +69,7 @@ file name on the card is never touched, and sorting uses it; filtering uses the 
 
 A file name in CamelCase is shown with spaces ("ManicMiner.nex" is "Manic Miner"), and one in snake_case with spaces and capitals ("manic_miner.nex" is "Manic Miner"); a picture called `ManicMiner.bmp` or `manic_miner.bmp` still matches.
 
-Versions of a game, file names that differ only in digits at the end ("Game 1.2", "Game_v13"), share a picture: a game with none of its own (no .bmp, no loading screen) borrows another version's, kept like a loading screen's so a .bmp or the server's picture replaces it, and when a new version replaces the old one on a rescan it takes the picture over (not the history or tags: those go only for the same name in another folder). Sequels such as "Game 2" count as versions: give them a picture of their own.
+Versions of a game, file names that differ only in digits at the end ("Game 1.2", "Game_v13"), share a picture: a game with none of its own (no .bmp, no loading screen) borrows another version's, kept like a loading screen's so a .bmp or the server's picture replaces it, and when a new version replaces the old one on a rescan it takes over its picture, history and tags. Sequels such as "Game 2" count as versions: give them a picture of their own.
 
 ## Licence
 

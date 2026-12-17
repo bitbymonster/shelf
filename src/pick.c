@@ -196,7 +196,7 @@ uint16_t ov_moved(uint8_t bc, uint16_t nc, uint8_t bn, uint16_t nn, uint16_t i, 
         strcpy(ta, ent(bc, i)->title);
         ha = ent(bc, i)->h16;
         /* one of that title has come, and only this one has gone (else: which is which?). With none of that title, the stem
-         * of it (a new version of the game): move_one then moves only the picture */
+         * of it (a new version of the game): move_one moves its records as for any move */
         st = !titled(bn, nn, imp_redo, ha, ta, pj, 0);
         if (titled(bn, nn, imp_redo, ha, ta, pj, st) == 1 && titled(bc, nc, imp_bad, ha, ta, &hit, st) == 1)
             break;
