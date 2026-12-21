@@ -59,6 +59,9 @@ a new version replaces the old one, the new one takes over its
 picture, history and tags. A .BMP, or the internet lookup,
 replaces a borrowed picture. (Sequels such as "Game 2" count
 as versions too; give them a picture of their own.)
+The internet lookup does the same: with nothing for the exact
+name it uses the server's picture for another version, and
+keeps it as a borrowed one, so CAPS LOCK looks again later.
 
 Shelf shows pictures at 72 x 36 pixels (twice as wide as tall),
 so a title card or a recognisable scene works best. A

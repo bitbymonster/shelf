@@ -208,7 +208,7 @@ static const char *wifi(void)
 uint16_t ov_net(uint8_t base, uint16_t listed, const char *home)
 {
     static char title[LFN_SHOW + 1];
-    uint16_t i, ent, found = 0, saved = 0, tries = 0;
+    uint16_t i, j, ent, found = 0, saved = 0, tries = 0, games;
     uint32_t total;
     uint8_t *body, r, cached;
     const char *msg = 0;
@@ -225,23 +225,31 @@ uint16_t ov_net(uint8_t base, uint16_t listed, const char *home)
         wait_frames(100);
         return 0;
     }
+    games = *(uint16_t *)0; /* (the games, not their stems too: ov_collect) */
     cached = synced && edit_on; /* look in the copy first: WiFi only if the picture is there */
     if (!cached)
         msg = wifi();
     if (!msg && !look_up())
         msg = "The server's list could not be read";
-    if (cached && !msg && LIST[0].pic != NONE) { /* (the list is at MMU0 after look_up) */
+    if (cached && !msg && (LIST[0].pic != NONE || LIST[nw - 1].pic != NONE)) { /* (the list is at MMU0 after look_up; the game and its stem are all there is) */
         msg = wifi();
         ZXN_WRITE_MMU0(PG_LIST);
     }
     if (!msg) {
-        for (i = 0; i < nw; i++)
+        for (i = 0; i < nw; i++) {
+            if (LIST[i].pic != NONE && (LIST[i].ent & 0x8000u)) /* a stem is used only when the game's own title is not on the server */
+                for (j = 0; j < nw; j++)
+                    if (LIST[j].ent == (LIST[i].ent & 0x7fffu) && LIST[j].pic != NONE) {
+                        LIST[i].pic = NONE;
+                        break;
+                    }
             found += LIST[i].pic != NONE;
+        }
         for (i = 0; i < nw && !msg; i++) {
             if (LIST[i].pic == NONE)
                 continue;
             tries++;
-            ZXN_WRITE_MMU1(base + (LIST[i].ent >> 7));
+            ZXN_WRITE_MMU1(base + ((LIST[i].ent & 0x7fffu) >> 7));
             strcpy(title, ((const struct ent_head *)(0x2000 + ((LIST[i].ent & 127) << 6)))->title);
             progress("Getting art ", tries, found, title);
             total = 0; /* (zxnet checks a nonzero one against what the server says) */
@@ -252,9 +260,11 @@ uint16_t ov_net(uint8_t base, uint16_t listed, const char *home)
             for (r = 0; r < 36; r++) /* the pack's rows are bottom up; the atlas's are top down */
                 memcpy(ART_THUMB + r * 72, body + (35 - r) * 72, 72);
             ent = LIST[i].ent; /* (the list is at MMU0: read it before the ROM goes back) */
+            r = (ent & 0x8000u) != 0;
+            ent &= 0x7fffu;
             ZXN_WRITE_MMU0(ROM);
             ZXN_WRITE_MMU1(ROM);
-            saved += art_put(ent);
+            saved += art_put(ent, r);
             ZXN_WRITE_MMU0(PG_LIST);
             if (take_keys() & K_BREAK)
                 msg = "Stopped";
@@ -270,7 +280,7 @@ uint16_t ov_net(uint8_t base, uint16_t listed, const char *home)
         static char s[64];
         char *p = put_u(s, saved);
         p = put_s(p, " pictures saved, ");
-        p = put_u(p, nw - found);
+        p = put_u(p, games - found);
         p = put_s(p, " not on the server");
         if (msg) {
             p = put_s(p, ". ");

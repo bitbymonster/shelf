@@ -1,7 +1,7 @@
 ; The thumbnail cache's pages: borrowed from NextZXOS and given back (the rest of the cache is in src/ovl2.asm). Only needed at
-; start-up and at a launch, so it lives with the network overlay in bank 41's lower half (page PG_NET in main.c, assembled for
-; $E000 and mapped over the far window while it runs).
-SECTION BANK_41_L
+; start-up and at a launch, so it lives in bank 41's upper half with ovl.c (page PG_OVL in main.c, assembled for $E000 and mapped over the
+; far window while it runs).
+SECTION BANK_41_H
 
 defc PG_CACHE_T = 54 ; shelf.h: the tables, reached at $2000 through MMU1
 defc T_PG = $3c00    ; CT_PG: the pages

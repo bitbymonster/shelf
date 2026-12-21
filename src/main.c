@@ -1588,10 +1588,11 @@ static uint8_t art_store(uint16_t e, uint16_t s0, uint16_t s1)
     return ok;
 }
 
-uint8_t art_put(uint16_t e)
+uint8_t art_put(uint16_t e, uint8_t stem)
 {
     uint8_t w = ZXN_READ_REG(NR_MMU7), ok;
-    ok = art_store(e, st_back ? st_stamp[0] : 0xffff, st_back ? st_stamp[1] : 0xffff); /* the stamp that says "from the server": it stays until a .bmp turns up */
+    uint16_t z = stem && !edit_on ? 0 : 0xffff;
+    ok = art_store(e, st_back ? st_stamp[0] : z, st_back ? st_stamp[1] : z); /* the stamp that says "from the server": it stays until a .bmp turns up */
     far_map(w);
     return ok;
 }
@@ -2204,7 +2205,7 @@ static uint8_t finish_scan(void) /* 1 if the list changed (the screen needs draw
 /* The thumbnail cache's pages (src/cache.asm). Not given back on quit: the reset that follows frees them. */
 static void cache_on(uint8_t on)
 {
-    far_map(PG_NET);
+    far_map(PG_OVL);
     ov_cache(on);
 }
 
@@ -2421,7 +2422,7 @@ static void art_undo(void)
     BIT_CLR(imp_redo, edit_e);
     stash(0, 0);
     st_back = 1;
-    art_put(edit_e);
+    art_put(edit_e, 0);
     st_back = 0;
 }
 
@@ -2540,7 +2541,7 @@ static void edit_done(uint8_t r)
         } else if (edit_netpic()) {
             if (r == 4) {
                 stash(STASH_NET, 0);
-                art_put(edit_e); /* (BREAK puts the old one back) */
+                art_put(edit_e, 0); /* (BREAK puts the old one back) */
             }
             edit_cropped = 0; /* (a picture that is already the right size has no window) */
         }
@@ -2562,7 +2563,9 @@ static uint16_t net_get(uint16_t only)
     if (imp_active)
         imp_abort(); /* the pass uses the importer's buffers */
     pv_state = 0;
-    far_map(PG_OVL2);
+    if (art_fh == 0xff)
+        art_create(); /* (made while a picture is stored, it would clear the one being stored) */
+    far_map(PG_PICK);
     n = ov_collect(base_cur, cur_count, only);
     far_map(PG_NET);
     n = ov_net(base_cur, n, home);

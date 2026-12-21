@@ -154,9 +154,9 @@ uint8_t pic_path(uint8_t k, char *dp);
 uint8_t ends_with(const char *s, const char *ext);
 void ov_pic_pick(void); /* ovl2.c: step the dialog's picture */
 uint16_t ov_moved(uint8_t bc, uint16_t nc, uint8_t bn, uint16_t nn, uint16_t i, uint16_t *pj); /* ovl.c: the next game that moved folder (see move_one in main.c) */
-uint8_t art_put(uint16_t e);       /* store ART_THUMB as game e's picture in the atlas */
+uint8_t art_put(uint16_t e, uint8_t stem); /* store ART_THUMB as game e's picture in the atlas; stem: the server's picture for another version of it (a zero stamp, so a later lookup may find a better one) */
 uint16_t ov_net(uint8_t base, uint16_t listed, const char *home); /* ovl3.c: the get-art pass, for the games ov_collect listed */
-uint16_t ov_collect(uint8_t base, uint16_t count, uint16_t only); /* ovl2.c: list the games that want a picture (at MMU0); how many */
+uint16_t ov_collect(uint8_t base, uint16_t count, uint16_t only); /* pick.c: list the games that want a picture (at MMU0); how many */
 
 /* The thumbnail cache (ovl2.c): 8K pages borrowed from NextZXOS, three pictures each, already in Layer 2's column order. A slot
  * is a page's number in the list times 4, plus 0-2. Its tables are in the upper half of page PG_CACHE_T (the launch history's
@@ -175,7 +175,8 @@ uint8_t ov_borrow(uint16_t e) __z88dk_fastcall; /* pick.c: another version's pic
 uint16_t ov_pick(uint8_t ahead) __z88dk_fastcall; /* pick.c: the next picture art_pump wants (page PG_PICK) */
 uint8_t ov_thumb(uint16_t a, uint16_t x, uint8_t y); /* ovl2.c: atlas picture a onto Layer 2 at (x, y); 0 if it could not be read. y = 0xff: only into the cache, 1 if it was read */
 
-/* the list the get-art pass works from: page 79 mapped at $0000, 8 bytes each from $0020 */
+/* the list the get-art pass works from: page 79 mapped at $0000, 8 bytes each from $0020 (the number of games, as opposed to the
+ * entries, which include stems, is at $0000) */
 #define PG_LIST 79
 #define PG_ART_S 51 /* the atlas's stamps (far.h) */
 #define ROM 0xff
@@ -183,7 +184,7 @@ uint8_t ov_thumb(uint16_t a, uint16_t x, uint8_t y); /* ovl2.c: atlas picture a 
 #define MAXW 1020
 struct want {
     uint32_t key; /* tkey of the title */
-    uint16_t ent; /* the entry */
+    uint16_t ent; /* the entry; bit 15: this is the key of its stem (another version of the game), tried when the title's own is not on the server */
     uint16_t pic; /* its picture's number in art.pak, NONE if the server has none */
 };
 struct ent_head { /* an entry's fields as far as the pass reads them (struct entry in main.c) */

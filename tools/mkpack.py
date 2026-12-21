@@ -32,6 +32,12 @@ def tkey(title):
     return h
 
 
+def title_stem(title):
+    """The title without the digits and separators at its end (a title's versions share it); '' if that leaves under 2 letters."""
+    s = title[:TITLE_MAX].rstrip('0123456789 ._-')
+    return s if len(s) >= 2 else ''
+
+
 def next_palette():
     from PIL import Image
     flat = []
@@ -99,12 +105,23 @@ def main():
     else:
         ap.error('--from or --test')
     keys = sorted(pics)
+    # Another version of a game ("Game 1.3" when the pack has "Game 1.2") is found under the title's stem: each versioned title
+    # also gets an entry for its stem, pointing at its picture, unless a title of its own has that key (the first of the
+    # versions, in the order of their names, wins).
+    alias = {}
+    for k in sorted(pics, key=lambda k: pics[k][0].lower()):
+        s = title_stem(pics[k][0])
+        if s and tkey(s) not in pics and tkey(s) not in alias:
+            alias[tkey(s)] = k
+    index = sorted([(k, k) for k in pics] + list(alias.items()))
+    where = {k: i * PIC for i, k in enumerate(keys)}
     with open(os.path.join(a.out, 'art.idx'), 'wb') as idx, open(os.path.join(a.out, 'art.pak'), 'wb') as pak:
-        idx.write(b'SAI1' + struct.pack('<I', len(keys)))
-        for i, k in enumerate(keys):
-            idx.write(struct.pack('<II', k, i * PIC))
+        idx.write(b'SAI1' + struct.pack('<I', len(index)))
+        for k, of in index:
+            idx.write(struct.pack('<II', k, where[of]))
+        for k in keys:
             pak.write(pics[k][1])
-    print('%d pictures, art.idx %d bytes, art.pak %d bytes' % (len(keys), 8 + 8 * len(keys), PIC * len(keys)))
+    print('%d pictures, %d of them also found by their stem, art.idx %d bytes, art.pak %d bytes' % (len(keys), len(alias), 8 + 8 * len(index), PIC * len(keys)))
 
 
 if __name__ == '__main__':
