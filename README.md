@@ -25,7 +25,7 @@ Pillow: `pip install pillow`). `make NET_HOST=... NET_PORT=... NET_DIR=...` buil
 
 | key | action |
 |---|---|
-| cursors | move through the grid |
+| cursors | move through the grid (with CAPS SHIFT, a page of rows at a time) |
 | letters, digits, space | build the filter; each space-separated word must appear in the name shown on the tile (your own name, if you gave one) as a subsequence ("mnr" finds "Manic Miner") |
 | DELETE | remove the last filter character |
 | BREAK | clear the filter; with none, save what is remembered and leave (a soft reset of the Next). The folders are read again, in the background, every time Shelf starts |

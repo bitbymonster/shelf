@@ -2667,13 +2667,23 @@ void main(void)
             pressed = 0;
         } else if ((pressed & K_EDIT) && view_count)
             edit_begin();
-        if ((pressed & K_UP) && selected >= GRID_COLS)
-            move_sel(selected - GRID_COLS);
-        if (pressed & K_DOWN) {
-            if (selected + GRID_COLS < view_count)
-                move_sel(selected + GRID_COLS);
-            else if (view_count && selected / GRID_COLS < (view_count - 1) / GRID_COLS)
-                move_sel(view_count - 1); /* short last row */
+        if (pressed & (K_UP | K_DOWN)) {
+            uint8_t pg = !(z80_inp(0xfefe) & 1); /* with CAPS SHIFT the cursors move a page of rows */
+            uint16_t step = pg ? GRID_COLS * GRID_ROWS : GRID_COLS;
+            if (pressed & K_UP) {
+                if (selected >= step)
+                    move_sel(selected - step);
+                else if (pg && selected >= GRID_COLS)
+                    move_sel(selected % GRID_COLS); /* the top row, same column */
+            }
+            if (pressed & K_DOWN) {
+                if (selected + step < view_count)
+                    move_sel(selected + step);
+                else if (view_count && selected / GRID_COLS < (view_count - 1) / GRID_COLS) {
+                    uint16_t t = (view_count - 1) / GRID_COLS * GRID_COLS + selected % GRID_COLS; /* the last row, same column */
+                    move_sel(pg && t < view_count ? t : view_count - 1);
+                }
+            }
         }
         if ((pressed & K_LEFT) && selected > 0)
             move_sel(selected - 1);
