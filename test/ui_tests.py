@@ -38,12 +38,17 @@ def tiny_nex():
 class Session:
     """A script of key presses and screenshots, run once; `shots` maps a name to its image."""
 
-    def __init__(self):
+    def __init__(self, fresh=False):
         self.steps = []
+        self.fresh = fresh  # a first start: nothing kept from an earlier run
 
     def key(self, name, times=1):
         for _ in range(times):
             self.steps.append(("key", name))
+        return self
+
+    def wait(self, frames):
+        self.steps.append(("wait", frames))
         return self
 
     def shot(self, name):
@@ -54,7 +59,10 @@ class Session:
         tmp = tempfile.mkdtemp(prefix="shelf-test-")
         try:
             root = os.path.join(tmp, "sd")
-            os.makedirs(root)
+            os.makedirs(os.path.join(root, "shelf.d"))
+            if not self.fresh:
+                with open(os.path.join(root, "shelf.d", "shelf.art"), "wb") as f:  # an empty atlas: not a first start, which fetches pictures (there is no WiFi here)
+                    f.write(b"SAR4\0\0\x48\x24" + bytes(1024 * 32 + 1024 * 4))
             for g in GAMES:
                 with open(os.path.join(root, g + ".nex"), "wb") as f:
                     f.write(tiny_nex())
@@ -64,6 +72,8 @@ class Session:
                     lines += ["on frame when FRAME == %d do\n    press \"%s\"\nend" % (frame, arg),
                               "on frame when FRAME == %d do\n    release \"%s\"\nend" % (frame + 6, arg)]
                     frame += GAP
+                elif kind == "wait":
+                    frame += arg
                 else:
                     lines.append("on frame when FRAME == %d do\n    screenshot \"%s\"\nend" % (frame, os.path.join(tmp, arg + ".png")))
                     frame += 6
@@ -270,6 +280,23 @@ class MovedGame(unittest.TestCase):
 
 
 @unittest.skipUnless(os.path.exists(JNEXT) and os.path.exists(NEX), "needs JNext and build/shelf.nex")
+@unittest.skipUnless(Image and os.path.exists(JNEXT) and os.path.exists(NEX), "needs Pillow, JNext and build/shelf.nex")
+class FirstStart(unittest.TestCase):
+    """The first start fetches the server's pictures once the scan is done. With no WiFi (as here) that must come to nothing, quietly:
+    the list is there, the keys work, and no message is left in the footer."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.shots = Session(fresh=True).wait(900).shot("after").key("ext:down").shot("moved").run()
+
+    def test_it_ends_with_nothing_in_the_footer_but_the_game(self):
+        self.assertEqual(yellow(self.shots["after"], (0, 458, 400, 482)), 0, "a message was left in the footer")
+
+    def test_the_keys_work_afterwards(self):
+        self.assertNotEqual(region(self.shots["after"], (0, 80, 640, 460)), region(self.shots["moved"], (0, 80, 640, 460)))
+
+
+@unittest.skipUnless(Image and os.path.exists(JNEXT) and os.path.exists(NEX), "needs Pillow, JNext and build/shelf.nex")
 class GameVersions(unittest.TestCase):
     """File names that differ only in digits at the end are versions of one game: they share a picture."""
 

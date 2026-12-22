@@ -8,6 +8,7 @@ CFLAGS = +zxn -vn -clib=sdcc_iy -startup=31 -SO3 -Cs"--opt-code-size --max-alloc
 # bank 5 ($5E20-$5FFF, 480 bytes: the program keeps all of $8000-$DFFF), above the scan buffer.
 SHELF_FLAGS = $(CFLAGS) -pragma-define:CRT_ORG_CODE=0x8000 -pragma-define:REGISTER_SP=0x6000 -pragma-define:CLIB_MALLOC_HEAP_SIZE=0 -pragma-define:CLIB_STDIO_HEAP_SIZE=0 -pragma-define:CRT_ORG_BANK_41_L=0xE000 -pragma-define:CRT_ORG_BANK_40_L=0xE000
 .DEFAULT_GOAL := build/shelf.nex
+.DELETE_ON_ERROR:
 # Where Shelf looks for pictures (tools/mkpack.py makes art.idx and art.pak for NET_DIR on NET_HOST; plain http). To try one on
 # the LAN: make NET_HOST=192.168.1.5 NET_PORT=8080 NET_DIR=/
 NET_HOST ?= bitby.monster
@@ -21,6 +22,8 @@ FORCE:
 
 build/shelf.nex: build/version.h src/video.c src/video.h src/font8x8.h src/far.c src/far.h src/ovl.c src/ovl2.c src/ovl2.asm build/ovl3.asm src/shelf.h src/isr.asm src/tiles.asm src/pick.c src/cache.asm src/main.c | build
 	$(Z88DK)/bin/zcc $(SHELF_FLAGS) -Ibuild -m src/main.c src/video.c src/far.c src/ovl.c src/ovl2.c src/ovl2.asm build/ovl3.asm src/cache.asm src/isr.asm src/tiles.asm src/pick.c -o build/shelf -create-app
+	@# the program's variables must end below the paging window ($$E000): the linker does not say when they do not
+	@end=$$(awk '/^__BSS_END_tail /{gsub(/[$$]/,"",$$3); print $$3}' build/shelf.map); [ $$((16#$$end)) -le $$((16#E000)) ] || { echo "Error: the main program ends at $$end, past E000 (the paging window)"; exit 1; }
 
 # ovl3.c (the network code) lives in bank 41's lower half, variables included: sdcc cannot be told that, so its assembly
 # is compiled first and the bss and data sections renamed.

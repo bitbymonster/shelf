@@ -159,6 +159,7 @@ uint16_t cur_count; /* (read by src/pick.c too) */
 static uint16_t nxt_count;
 #define scan_pos (*(uint16_t *)0x57e6)
 static uint8_t scanning;
+static uint8_t first; /* the first start: nothing kept from an earlier run (the server's pictures are fetched once the scan is done) */
 
 static struct entry *ent_ptr(uint8_t base, uint16_t i) /* in the window: use at once */
 {
@@ -1462,32 +1463,8 @@ static uint8_t imp_start(uint16_t e, uint8_t pv)
         imp_y0 = o[2];
         imp_ch = o[3];
     }
-    imp_r = imp_topdown ? imp_y0 : imp_h - imp_y0 - imp_ch; /* file rows to read: bottom-up files go backwards */
-    imp_re = imp_r + imp_ch;
-    imp_sh = 0;
-    while ((imp_ch >> imp_sh) > 1365) /* keeps (row * output rows) within 16 bits */
-        imp_sh++;
-    imp_rskip = imp_ch / imp_oh / 4; /* a band of output gets about four of the source rows when there are many more */
-    if (!imp_rskip)
-        imp_rskip = 1;
-    imp_rk = 0;
-    imp_pendb = 0;
-    memset(imp_cx, 0, imp_ow);
-    {
-        uint16_t sx, carry = 0;
-        uint8_t tx = 0;
-        for (sx = 0; sx < imp_cw; sx++) {
-            imp_cx[tx]++;
-            carry += imp_ow;
-            if (carry >= imp_cw) {
-                carry -= imp_cw;
-                tx++;
-            }
-        }
-    }
-    memset(IMP_ACC, 0, imp_ow * 6);
-    imp_band = 0xff;
-    imp_rows = 0;
+    far_map(PG_OVL2);
+    ov_imp_setup();
     if (imp_cols) { /* work in groups of output columns, left to right, from the window's first source column */
         imp_r = 0;
         imp_re = imp_ow;
@@ -2664,6 +2641,7 @@ void main(void)
     state_load();
     cus_load();
     art_open();
+    first = !cur_count && art_fh == 0xff; /* nothing kept from an earlier run */
     attach_all();
     rebuild_view(NONE16, 1);
     draw_all();   /* ...while the real directory is read behind it */
@@ -2676,6 +2654,10 @@ void main(void)
                 else
                     draw_bars(); /* nothing changed: only the header's "scanning..." goes */
             }
+        }
+        if (first && !scanning && imp_idle && !edit_on) { /* the first start: when the scan and the imports are done, the server's pictures, once */
+            first = 0;
+            net_get(QUIET);
         }
         pressed = take_keys(); /* keys that went down since last time */
         if (pressed & K_DELETE) /* DELETE also reads as the left cursor: it is a delete, not a move */

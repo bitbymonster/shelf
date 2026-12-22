@@ -284,6 +284,38 @@ static uint8_t imp_step_cols(void)
  * that touches the window). Only rows that are used are read: a band of the output (a row of it) gets about four source rows when the
  * picture is much bigger, and the others are skipped with a seek; and only the window's columns of a row are read. The adding up
  * of the pixels is ovl2.asm. */
+/* The importer's window set up (imp_start in main.c, which has no room for it): the rows to read, how many source columns make each
+ * output column, and the accumulators cleared. */
+void ov_imp_setup(void)
+{
+    imp_r = imp_topdown ? imp_y0 : imp_h - imp_y0 - imp_ch; /* file rows to read: bottom-up files go backwards */
+    imp_re = imp_r + imp_ch;
+    imp_sh = 0;
+    while ((imp_ch >> imp_sh) > 1365) /* keeps (row * output rows) within 16 bits */
+        imp_sh++;
+    imp_rskip = imp_ch / imp_oh / 4; /* a band of output gets about four of the source rows when there are many more */
+    if (!imp_rskip)
+        imp_rskip = 1;
+    imp_rk = 0;
+    imp_pendb = 0;
+    memset(imp_cx, 0, imp_ow);
+    {
+        uint16_t sx, carry = 0;
+        uint8_t tx = 0;
+        for (sx = 0; sx < imp_cw; sx++) {
+            imp_cx[tx]++;
+            carry += imp_ow;
+            if (carry >= imp_cw) {
+                carry -= imp_cw;
+                tx++;
+            }
+        }
+    }
+    memset(IMP_ACC, 0, imp_ow * 6);
+    imp_band = 0xff;
+    imp_rows = 0;
+}
+
 uint8_t imp_step(void)
 {
     uint8_t k = 0, bytespp = imp_bpp >> 3;

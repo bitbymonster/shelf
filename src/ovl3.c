@@ -210,7 +210,7 @@ uint16_t ov_net(uint8_t base, uint16_t listed, const char *home)
     static char title[LFN_SHOW + 1];
     uint16_t i, j, ent, found = 0, saved = 0, tries = 0, games;
     uint32_t total;
-    uint8_t *body, r, cached;
+    uint8_t *body, r, cached, quiet;
     const char *msg = 0;
 
     opened = 0;
@@ -218,11 +218,14 @@ uint16_t ov_net(uint8_t base, uint16_t listed, const char *home)
     esx_f_chdir(home);
     nw = listed;
     ZXN_WRITE_MMU0(PG_LIST);
+    quiet = *(uint8_t *)2; /* (ov_collect's) */
     if (!nw) {
         ZXN_WRITE_MMU0(ROM);
         ZXN_WRITE_MMU1(ROM);
-        say("Every game has a picture");
-        wait_frames(100);
+        if (!quiet) {
+            say("Every game has a picture");
+            wait_frames(100);
+        }
         return 0;
     }
     games = *(uint16_t *)0; /* (the games, not their stems too: ov_collect) */
@@ -287,8 +290,10 @@ uint16_t ov_net(uint8_t base, uint16_t listed, const char *home)
             p = put_s(p, msg);
         }
         *p = 0;
-        say(s);
+        if (!quiet || !msg) {
+            say(s);
+            wait_frames(150);
+        }
     }
-    wait_frames(150);
     return saved;
 }

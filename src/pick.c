@@ -31,19 +31,29 @@ extern uint8_t art_fh;
 /* A title from a file name (main.c says how) */
 void camel(char *d, const char *s, uint8_t n)
 {
-    uint8_t i, o = 0, sp = 0, us = 0, up, c;
+    uint8_t i, o = 0, sp = 0, us = 0, up, c, cc = 0;
     for (i = 0; i < n; i++) {
         sp |= s[i] == ' ';
         us |= s[i] == '_';
     }
     us &= !sp; /* snake_case: each underscore is a space, and each word starts with a capital */
     up = us;
+    for (i = 1; i < n && !sp && !cc; i++)
+        cc = UP(s[i]) && (LOW(s[i - 1]) || (UP(s[i - 1]) && LOW(s[i + 1]))); /* CamelCase words: a hyphen is then the title's "-" */
     for (i = 0; i < n && o < LFN_SHOW; i++) {
         c = s[i];
         if (us && c == '_') {
             if (o && d[o - 1] != ' ')
                 d[o++] = ' ';
             up = 1;
+            continue;
+        }
+        if (cc && c == '-' && o && o + 3 <= LFN_SHOW) { /* "NextBall-StormCell" is "Next Ball - Storm Cell" (a hyphen in "Spider-Man" is left) */
+            if (d[o - 1] != ' ')
+                d[o++] = ' ';
+            d[o++] = '-';
+            if (i + 1 < n && o < LFN_SHOW)
+                d[o++] = ' ';
             continue;
         }
         if (!sp && i && UP(c) && (LOW(s[i - 1]) || (UP(s[i - 1]) && LOW(s[i + 1]))))
@@ -241,8 +251,10 @@ uint16_t ov_collect(uint8_t base, uint16_t count, uint16_t only)
 {
     char title[LFN_SHOW + 1];
     uint16_t i, art, stamp, nw = 0, games = 0;
-    uint8_t keep;
+    uint8_t keep, quiet = only == QUIET;
     const struct ent_head *e;
+    if (quiet)
+        only = 0xffffu;
     ZXN_WRITE_MMU0(PG_LIST);
     for (i = 0; i < count && nw < MAXW; i++) {
         if (only != 0xffffu && i != only)
@@ -275,6 +287,7 @@ uint16_t ov_collect(uint8_t base, uint16_t count, uint16_t only)
         }
     }
     *(uint16_t *)0 = games; /* (the list's page has room before the list) */
+    *(uint8_t *)2 = quiet;
     sort_list(nw);
     ZXN_WRITE_MMU0(ROM);
     ZXN_WRITE_MMU1(ROM);

@@ -67,7 +67,7 @@ The selected tile has a sliding, pulsing frame made of sprites. GRAPH shows the 
 ENTER, EDIT or joystick fire keep the changes, BREAK puts everything back. They are saved in `shelf.d/shelf.cus` (up to 1024 games); the
 file name on the card is never touched, and sorting uses it; filtering uses the name shown. A picture is looked up on the server by the file's name, not the name you gave.
 
-A file name in CamelCase is shown with spaces ("ManicMiner.nex" is "Manic Miner"), and one in snake_case with spaces and capitals ("manic_miner.nex" is "Manic Miner"); a picture called `ManicMiner.bmp` or `manic_miner.bmp` still matches.
+A file name in CamelCase is shown with spaces ("ManicMiner.nex" is "Manic Miner"), and one in snake_case with spaces and capitals ("manic_miner.nex" is "Manic Miner"); a hyphen in a CamelCase name becomes " - " ("NextBall-StormCell.nex" is "Next Ball - Storm Cell"; "Spider-Man.nex" is left alone); a picture called `ManicMiner.bmp` or `manic_miner.bmp` still matches.
 
 Versions of a game, file names that differ only in digits at the end ("Game 1.2", "Game_v13"), share a picture: a game with none of its own (no .bmp, no loading screen) borrows another version's, kept like a loading screen's so a .bmp or the server's picture replaces it, and when a new version replaces the old one on a rescan it takes over its picture, history and tags. Sequels such as "Game 2" count as versions: give them a picture of their own.
 
@@ -114,7 +114,7 @@ past a title screen, `--frames` chooses the moments, `--sheet sheet.png` writes 
 
 ## Network art
 
-CAPS LOCK fetches pictures from a server for the games that have no `.bmp`: the ones that show a coloured tile, and the ones that
+On the first start (no cache and no pictures kept yet), once the first scan and the imports are done, the same pass runs by itself, so the grid fills in without a key press; with no WiFi module, or no network, it says nothing and is not tried again (CAPS LOCK is). CAPS LOCK fetches pictures from a server for the games that have no `.bmp`: the ones that show a coloured tile, and the ones that
 only have their loading screen (which the server's picture replaces; one chosen in the edit screen is left alone), or, in the edit screen, for the game being edited (the *Internet lookup* source, which does it without closing the dialog). It needs the
 WiFi module joined to a network (NextZXOS's `.WIFI`). The footer shows the progress; BREAK stops after the picture it is on, and
 the screen is frozen while one arrives (0.2-3 seconds each). Each picture goes straight into the cache

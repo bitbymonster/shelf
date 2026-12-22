@@ -155,7 +155,8 @@ uint8_t ends_with(const char *s, const char *ext);
 void ov_pic_pick(void); /* ovl2.c: step the dialog's picture */
 uint16_t ov_moved(uint8_t bc, uint16_t nc, uint8_t bn, uint16_t nn, uint16_t i, uint16_t *pj); /* ovl.c: the next game that moved folder (see move_one in main.c) */
 uint8_t art_put(uint16_t e, uint8_t stem); /* store ART_THUMB as game e's picture in the atlas; stem: the server's picture for another version of it (a zero stamp, so a later lookup may find a better one) */
-uint16_t ov_net(uint8_t base, uint16_t listed, const char *home); /* ovl3.c: the get-art pass, for the games ov_collect listed */
+uint16_t ov_net(uint8_t base, uint16_t listed, const char *home); /* ovl3.c: the get-art pass, for the games ov_collect listed; quiet (ov_collect's byte at $0002, set by its `only` = QUIET: the first start's): no message when there is nothing to do or it failed */
+void ov_imp_setup(void); /* ovl2.c: the importer's rows, columns and accumulators, for the window imp_start has set */
 uint16_t ov_collect(uint8_t base, uint16_t count, uint16_t only); /* pick.c: list the games that want a picture (at MMU0); how many */
 
 /* The thumbnail cache (ovl2.c): 8K pages borrowed from NextZXOS, three pictures each, already in Layer 2's column order. A slot
@@ -182,6 +183,7 @@ uint8_t ov_thumb(uint16_t a, uint16_t x, uint8_t y); /* ovl2.c: atlas picture a 
 #define ROM 0xff
 #define LIST ((struct want *)0x0020)
 #define MAXW 1020
+#define QUIET 0xfffeu /* ov_collect's `only` (net_get's too): every game, and the pass says nothing when there is nothing to do or it fails */
 struct want {
     uint32_t key; /* tkey of the title */
     uint16_t ent; /* the entry; bit 15: this is the key of its stem (another version of the game), tried when the title's own is not on the server */

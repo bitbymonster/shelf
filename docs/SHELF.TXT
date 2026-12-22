@@ -17,7 +17,9 @@ QUICK START
    it.
 3. Just start typing to search: "mnr" finds "Manic Miner".
 4. CAPS LOCK fetches pictures from the internet for the games
-   that don't have one (you need the WiFi set up first).
+   that don't have one (you need the WiFi set up first). The
+   very first time, Shelf does this by itself once it has
+   scanned, if the WiFi is up; after that it is up to you.
 5. BREAK clears the search; press it again to quit.
 
 The first time, Shelf has to read all your folders, which can
@@ -34,7 +36,8 @@ SHOW UP AUTOMATICALLY?
 ---------------------------------------------
 
 The name: Shelf shows your NEX's file name, with CamelCase split
-into words and snake_case turned into capitalised words.
+into words (a hyphen between CamelCase words becomes " - ") and
+snake_case turned into capitalised words.
 ManicMiner.nex and manic_miner.nex both appear as "Manic Miner".
 If the name already has spaces in it, it's shown as it is.
 
