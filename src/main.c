@@ -1618,6 +1618,7 @@ static uint16_t imp_pick(uint16_t first_pos)
 #define GRID_TOP (SCR_TOP + 24) /* screen line where the grid starts */
 #define TILE_CHARS 18 /* text columns inside a tile: the panel is 20, a column of padding on the left */
 #define SCROLL_STEP 8 /* pixels per frame */
+#define SCROLL_FAST 24 /* when more than a row is left to go */
 
 /* Realtime state. The interrupt (rt_tick, once per frame) owns scroll_px and the frame's position and
  * reads scroll_to and the targets; the main loop (drawing, the card) writes the latter through publish(). */
@@ -1746,9 +1747,11 @@ static void rows_for(uint16_t px)
 
 static uint16_t next_px(uint16_t px, uint16_t to)
 {
-    if (px < to)
-        return to - px < SCROLL_STEP ? to : px + SCROLL_STEP;
-    return px - to < SCROLL_STEP ? to : px - SCROLL_STEP;
+    uint16_t d = px < to ? to - px : px - to;
+    uint16_t step = d > CELL_H ? SCROLL_FAST : SCROLL_STEP; /* a page at a time (CAPS SHIFT) goes faster */
+    if (d < step)
+        return to;
+    return px < to ? px + step : px - step;
 }
 
 /* The main loop's part of scrolling: have the rows for the next step drawn. If the card or the
