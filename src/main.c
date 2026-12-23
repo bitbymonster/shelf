@@ -1745,13 +1745,19 @@ static void rows_for(uint16_t px)
     }
 }
 
+/* The next scroll position. Only four rows have a slot, and a view can span four: a step must not need a fifth row
+ * while the one it replaces is still shown, so a fast step stops at the next row boundary (a step of 8 never crosses
+ * one unaligned). */
 static uint16_t next_px(uint16_t px, uint16_t to)
 {
-    uint16_t d = px < to ? to - px : px - to;
-    uint16_t step = d > CELL_H ? SCROLL_FAST : SCROLL_STEP; /* a page at a time (CAPS SHIFT) goes faster */
-    if (d < step)
-        return to;
-    return px < to ? px + step : px - step;
+    uint8_t down = px < to, o = px & (CELL_H - 1); /* o: pixels into the row */
+    uint16_t d = down ? to - px : px - to, room = down ? CELL_H - o : (o ? o : CELL_H);
+    uint16_t step = d > CELL_H ? SCROLL_FAST : SCROLL_STEP;
+    if (step > room)
+        step = room;
+    if (step > d)
+        step = d;
+    return down ? px + step : px - step;
 }
 
 /* The main loop's part of scrolling: have the rows for the next step drawn. If the card or the

@@ -38,7 +38,8 @@ def tiny_nex():
 class Session:
     """A script of key presses and screenshots, run once; `shots` maps a name to its image."""
 
-    def __init__(self, fresh=False):
+    def __init__(self, fresh=False, games=None):
+        self.games = games or GAMES
         self.steps = []
         self.fresh = fresh  # a first start: nothing kept from an earlier run
 
@@ -49,6 +50,10 @@ class Session:
 
     def wait(self, frames):
         self.steps.append(("wait", frames))
+        return self
+
+    def hold(self, name, frames):
+        self.steps.append(("hold", (name, frames)))
         return self
 
     def shot(self, name):
@@ -63,7 +68,7 @@ class Session:
             if not self.fresh:
                 with open(os.path.join(root, "shelf.d", "shelf.art"), "wb") as f:  # an empty atlas: not a first start, which fetches pictures (there is no WiFi here)
                     f.write(b"SAR4\0\0\x48\x24" + bytes(1024 * 32 + 1024 * 4))
-            for g in GAMES:
+            for g in self.games:
                 with open(os.path.join(root, g + ".nex"), "wb") as f:
                     f.write(tiny_nex())
             lines, frame = [], BOOT
@@ -74,6 +79,10 @@ class Session:
                     frame += GAP
                 elif kind == "wait":
                     frame += arg
+                elif kind == "hold":
+                    lines += ["on frame when FRAME == %d do\n    press \"%s\"\nend" % (frame, arg[0]),
+                              "on frame when FRAME == %d do\n    release \"%s\"\nend" % (frame + arg[1], arg[0])]
+                    frame += arg[1] + GAP
                 else:
                     lines.append("on frame when FRAME == %d do\n    screenshot \"%s\"\nend" % (frame, os.path.join(tmp, arg + ".png")))
                     frame += 6
@@ -294,6 +303,26 @@ class FirstStart(unittest.TestCase):
 
     def test_the_keys_work_afterwards(self):
         self.assertNotEqual(region(self.shots["after"], (0, 80, 640, 460)), region(self.shots["moved"], (0, 80, 640, 460)))
+
+
+@unittest.skipUnless(Image and os.path.exists(JNEXT) and os.path.exists(NEX), "needs Pillow, JNext and build/shelf.nex")
+class LongScrolls(unittest.TestCase):
+    """Holding a cursor key scrolls several rows at once: the view must end where a row-by-row walk ends, not stick partway."""
+
+    VIEW = (164, 80, 640, 460)  # without the first column: the selection frame pulses in colour, and the selection is at its top
+
+    @classmethod
+    def setUpClass(cls):
+        names = ["Game %02d" % i for i in range(40)]
+        cls.fast = Session(games=names).hold("ext:down", 300).wait(120).shot("bottom").hold("ext:up", 300).wait(120).shot("top").run()
+        cls.slow = Session(games=names).key("ext:down", 39).wait(120).shot("bottom").run()
+        cls.start = Session(games=names).wait(120).shot("top").run()
+
+    def test_the_view_follows_a_held_key_down(self):
+        self.assertEqual(region(self.fast["bottom"], self.VIEW), region(self.slow["bottom"], self.VIEW))
+
+    def test_and_back_up(self):
+        self.assertEqual(region(self.fast["top"], self.VIEW), region(self.start["top"], self.VIEW))
 
 
 @unittest.skipUnless(Image and os.path.exists(JNEXT) and os.path.exists(NEX), "needs Pillow, JNext and build/shelf.nex")
